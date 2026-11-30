@@ -118,9 +118,15 @@ button.primary:disabled {
 button.primary:hover:not(:disabled) {
   filter: brightness(1.06);
 }
-button.outline:not(:disabled) {
+button.outline {
   border-color: var(--mark);
   color: var(--mark);
+}
+.toolbar .main button.primary:disabled {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+  opacity: 0.45;
 }
 button.outline:hover:not(:disabled) {
   background: color-mix(in srgb, var(--mark) 12%, transparent);

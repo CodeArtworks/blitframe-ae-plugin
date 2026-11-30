@@ -14,7 +14,7 @@ import type { ConnectionApi, Services } from '../panel/services';
 // A stand-in for After Effects, the panel's Node and Blitframe, so every screen can be seen and tested in a plain browser
 // (npm run dev, then /panel/index.html?state=<name>). Development builds only.
 //
-// state: export (default), empty, save-notice, export-failed, blitframe, connecting, connect-error, import, recent, features, fonts
+// state: export (default), empty, save-notice, never-saved, export-failed, blitframe, connecting, connect-error, import, recent, features, fonts
 // many=1: a big project with long names everywhere, to check how screens cope with a lot of data.
 // theme: dark (default) or light. auto: export, import, browse — presses that button once the screen is up.
 
@@ -219,6 +219,7 @@ export function createMockServices(params: URLSearchParams): Services {
   );
   const progress: ((p: { done: number; total: number; layer: string }) => void)[] = [];
   let exportCancelled = false;
+  let projectSaved = false;
 
   const exporter = {
     busy: false,
@@ -298,8 +299,15 @@ export function createMockServices(params: URLSearchParams): Services {
       openComposition: async () => true,
       selectLayer: async () => true,
       installedFonts: async () => ({ known: true, names: ['Inter-Bold', 'Inter-Regular'] }),
-      exportCheck: async () => ({ saved: true, dirty: state === 'save-notice', gradients: state === 'save-notice' ? 3 : 0 }),
-      saveProject: async () => true,
+      exportCheck: async () => ({
+        saved: state !== 'never-saved' || projectSaved,
+        dirty: state === 'save-notice',
+        gradients: state === 'save-notice' ? 3 : 0,
+      }),
+      saveProject: async () => {
+        projectSaved = true;
+        return true;
+      },
       removeImport: async () => true,
       selectedProperties: async () =>
         state === 'features'

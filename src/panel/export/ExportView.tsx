@@ -20,6 +20,7 @@ type Screen = { kind: 'list' } | { kind: 'settings'; compId: number } | { kind: 
 interface SaveNotice {
   target: Target;
   gradients: number;
+  neverSaved: boolean;
 }
 
 interface FontsAsk {
@@ -43,6 +44,7 @@ export function ExportView({ visible, onOpenReport }: { visible: boolean; onOpen
   const [screen, setScreen] = useState<Screen>({ kind: 'list' });
   const [run, setRun] = useState<Run | null>(null);
   const [notice, setNotice] = useState<SaveNotice | null>(null);
+  const [afterSave, setAfterSave] = useState<Target | null>(null);
   const [clash, setClash] = useState<string | null>(null);
   const [fontLicense, setFontLicense] = useState(false);
   const [fontsAsk, setFontsAsk] = useState<FontsAsk | null>(null);
@@ -291,6 +293,25 @@ export function ExportView({ visible, onOpenReport }: { visible: boolean; onOpen
       void services.connection.connect();
       return;
     }
+    let gradients = 0;
+    let unsaved = false;
+    let neverSaved = false;
+    try {
+      for (const comp of targets) {
+        const check = await host.exportCheck(comp.id);
+        gradients += check.gradients;
+        unsaved = unsaved || !check.saved || check.dirty;
+        neverSaved = neverSaved || !check.saved;
+      }
+    } catch {
+      gradients = 0;
+    }
+    // The exporter names the export after the project file, so a project never saved cannot export; asked before the Save dialog, since
+    // where a composition exports is remembered per project file.
+    if (neverSaved) {
+      setNotice({ target, gradients, neverSaved });
+      return;
+    }
     if (target === 'folder') {
       for (const comp of targets) {
         if (!destinationFor(services, project, comp) && !chooseDestination(comp)) return;
@@ -299,36 +320,32 @@ export function ExportView({ visible, onOpenReport }: { visible: boolean; onOpen
     const clashing = findClash(targets);
     setClash(clashing);
     if (clashing) return;
-    let gradients = 0;
-    let unsaved = false;
-    try {
-      for (const comp of targets) {
-        const check = await host.exportCheck(comp.id);
-        gradients += check.gradients;
-        unsaved = unsaved || !check.saved || check.dirty;
-      }
-    } catch {
-      gradients = 0;
-    }
-    // The exporter reads gradient colours from the saved project file, so a composition with gradients needs the project saved first.
+    // The exporter reads gradient colours from the saved project file, so a composition with gradients needs the latest changes saved.
     if (gradients && unsaved) {
-      setNotice({ target, gradients });
+      setNotice({ target, gradients, neverSaved });
       return;
     }
     await runExports(target, targets);
   };
 
+  // The export starts again once the list has re-read the saved project, so it sees the project's file and its remembered folders.
   const saveAndExport = async (target: Target) => {
-    const list = targets;
     try {
       if (!(await host.saveProject())) return;
     } catch {
       return;
     }
     setNotice(null);
+    setAfterSave(target);
     await refresh();
-    await runExports(target, list);
   };
+
+  useEffect(() => {
+    if (!afterSave) return;
+    setAfterSave(null);
+    void requestExport(afterSave);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project]);
 
   const cancel = async () => {
     stop.current = true;
@@ -494,17 +511,21 @@ export function ExportView({ visible, onOpenReport }: { visible: boolean; onOpen
       {notice && (
         <div className="banner" data-save-notice>
           <p>
-            {'Save the project first: the colours of its ' + plural(notice.gradients, 'gradient', 'gradients') + ' are read from the saved file.'}
+            {notice.neverSaved
+              ? 'Save the project first: a project that has never been saved cannot be exported.'
+              : 'Save the project first: the colours of its ' + plural(notice.gradients, 'gradient', 'gradients') + ' are read from the saved file.'}
           </p>
           <button onClick={() => void saveAndExport(notice.target)}>Save and export</button>
-          <button
-            onClick={() => {
-              setNotice(null);
-              void runExports(notice.target, targets);
-            }}
-          >
-            Export anyway
-          </button>
+          {!notice.neverSaved && (
+            <button
+              onClick={() => {
+                setNotice(null);
+                void runExports(notice.target, targets);
+              }}
+            >
+              Export anyway
+            </button>
+          )}
         </div>
       )}
 

@@ -123,6 +123,16 @@ test('asks to save the project before exporting edited gradients', async ({ page
   await expect(page.locator('[data-run="done"]')).toBeVisible();
 });
 
+test('a project that was never saved must be saved before it exports, with no Export anyway', async ({ page }) => {
+  await open(page, 'state=never-saved');
+  await page.locator('[data-export-folder]').click();
+  const notice = page.locator('[data-save-notice]');
+  await expect(notice).toContainText('never been saved');
+  await expect(notice.getByRole('button', { name: 'Export anyway' })).toHaveCount(0);
+  await notice.getByRole('button', { name: 'Save and export' }).click();
+  await expect(page.locator('[data-run="done"]')).toContainText('Exported locally');
+});
+
 test('cancels an export that is running', async ({ page }) => {
   await open(page, 'state=exporting');
   await page.locator('[data-export-folder]').click();
@@ -233,6 +243,18 @@ test('the Blitframe button is the main one and Export locally the second, connec
     await expect(page.locator('[data-export-folder]')).toHaveText('Export locally');
     await expect(page.locator('[data-export-folder]')).toHaveClass(/outline/);
   }
+});
+
+test('with nothing ticked, both export buttons keep their green, only faded', async ({ page }) => {
+  await open(page, 'state=blitframe');
+  await tick(page, 11).uncheck();
+  const css = (selector: string, prop: string) => page.locator(selector).evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
+  await expect(page.locator('[data-export-blitframe]')).toBeDisabled();
+  await expect(page.locator('[data-export-folder]')).toBeDisabled();
+  expect(await css('[data-export-blitframe]', 'background-color')).not.toBe(await css('[data-refresh]', 'background-color'));
+  expect(await css('[data-export-folder]', 'border-top-color')).toBe(await css('.tab[aria-selected="true"]', 'border-bottom-color'));
+  expect(await css('[data-export-blitframe]', 'opacity')).toBe('0.45');
+  expect(await css('[data-export-folder]', 'opacity')).toBe('0.45');
 });
 
 test('imports a project folder and can take it out again', async ({ page }) => {
