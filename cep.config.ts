@@ -5,11 +5,13 @@ import { version } from './package.json';
 export const release = process.env.BLITFRAME_RELEASE === 'true';
 const id = release ? 'com.blitframe.exporter' : 'com.blitframe.ae.dev';
 const displayName = release ? 'Blitframe Exporter/Importer' : 'Blitframe Exporter/Importer (dev)';
+// Installers name the extension's folder after the bundle name, so it holds no character a folder name can't.
+const bundleName = release ? 'Blitframe Exporter and Importer' : 'Blitframe Exporter and Importer (dev)';
 
 const config: CEP_Config = {
   version,
   id,
-  displayName,
+  displayName: bundleName,
   symlink: 'local',
   port: 3000,
   servePort: 5000,

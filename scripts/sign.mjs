@@ -27,6 +27,9 @@ const manifest = path.join(input, 'CSXS', 'manifest.xml');
 if (!fs.existsSync(manifest) || !fs.readFileSync(manifest, 'utf8').includes('ExtensionBundleId="' + ID + '"')) {
   fail('dist/cep is not a release build; run npm run zxp.');
 }
+const bundleName = /ExtensionBundleName="([^"]*)"/.exec(fs.readFileSync(manifest, 'utf8'))?.[1] ?? '';
+if (!bundleName || /[\\/:*?"<>|]/.test(bundleName))
+  fail('the bundle name "' + bundleName + '" cannot be a folder name, and installers name the folder after it.');
 
 if (!fs.existsSync('THIRD-PARTY-NOTICES.txt')) fail('THIRD-PARTY-NOTICES.txt is missing; run npm run notices.');
 fs.copyFileSync('THIRD-PARTY-NOTICES.txt', path.join(input, 'THIRD-PARTY-NOTICES.txt'));
