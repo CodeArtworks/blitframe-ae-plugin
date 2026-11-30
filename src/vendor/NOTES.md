@@ -1,0 +1,32 @@
+# Vendored code
+
+Copied, not rewritten: these folders decide what an export contains, and `data.json` must stay identical to the
+1.0.15 exporter's for the same composition. Change them only with a reason, list the change here, and run the corpus
+(`npm run corpus`) before and after.
+
+## bodymovin-exporter
+
+The After Effects side of the 1.0.15 exporter: a modified Bodymovin 5.12.1 (MIT, see `bodymovin-exporter/LICENSE`) plus
+Blitframe's validator (`jsx/validators/`). Source: the `jsx/` and `assets/` folders of the Blitframe for After Effects 1.0.15
+package (`com.blitframe.ae`). The build copies the folder unchanged into the package; the panel loads `jsx/initializer.jsx`
+with `$.evalFile`.
+
+Changes from 1.0.15:
+
+| File | Change | Why |
+|---|---|---|
+| `jsx/utils/ProjectParser.jsx` | `getGradientData` finds a gradient by the exact stored names (`Utf8` chunk with its length), starts at the composition's own definition, and skips a name After Effects did not store (a default "Gradient Fill") instead of restarting the search | It read the wrong gradient, or none, when scenes reused layer and shape names or a gradient kept its default name: 18 of 156 gradients in the test corpus were wrong, now 0 |
+| `jsx/initializer.jsx` | No longer loads `importers/lottieImporter.jsx` | Bodymovin's own importer, used only by its old screen; this panel has its own importer |
+
+Removed, because nothing in a standard export uses them: `jsx/importers/`, `jsx/escodegen_.jsx` (never loaded),
+`assets/player/` (player downloads and banner exports), `assets/svg/`, `assets/fonts/`, and the unused audio template
+`assets/templates/__bodymovin_sound_template.aep` with `Audio1.mp3`, `jsx/reports/shapeLayerReport.jsx` (a copy of
+`jsx/reports/layers/shapeLayerReport.jsx`, never loaded), `jsx/utils/PropertyFactory.jsx` (never loaded), and the five
+`assets/annotations/` presets no script names. The other export modes' exporters stay: the data
+manager calls each of them and they skip themselves.
+
+## bodymovin-expressions
+
+Bodymovin 5.12.1's expression rewriting (its `src/helpers/expressions`), which the exporter asks the panel to run for
+each expression. Unchanged but for the module lines (ES module imports and exports instead of CommonJS). It needs
+`esprima` 4.0.1 and `escodegen` 2.0.0, the versions 1.0.15 shipped.

@@ -1,0 +1,333 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// Every screen, with ordinary and with a lot of data (?many=1: 60 compositions, long names, long paths, 30 findings), at the sizes a
+// docked After Effects panel takes, checked for what a person would notice: something sticking out, text cut off with no way to read
+// it, controls on top of each other, the main action out of reach, or a control a screen reader can't name.
+
+interface Screen {
+  name: string;
+  state: string;
+  reach?: (page: Page) => Promise<void>;
+  normalOnly?: boolean;
+}
+
+const go = (selector: string) => async (page: Page) => {
+  await page.locator(selector).click();
+};
+
+const tickFirst = async (page: Page, n: number) => {
+  for (let i = 0; i < n; i++) await page.locator('[data-comp] input[type="checkbox"]').nth(i).check();
+};
+
+const ownFolders = async (page: Page) => {
+  await page.locator('[data-open-project-settings]').click();
+  await page.locator('[data-project-setting="compNameAsFolder"] input').check();
+  await page.locator('[data-project-close]').click();
+};
+
+const SCREENS: Screen[] = [
+  { name: 'export-home', state: 'export' },
+  { name: 'export-blitframe', state: 'blitframe' },
+  { name: 'export-all-ticked', state: 'export', reach: go('[data-select-all]') },
+  {
+    name: 'export-searching',
+    state: 'export',
+    reach: async (page) => {
+      await page.getByLabel('Search compositions').fill('Summer');
+    },
+  },
+  { name: 'export-show-selected', state: 'export', reach: go('[data-show-selected]') },
+  {
+    name: 'save-notice',
+    state: 'save-notice',
+    reach: async (page) => {
+      await page.locator('[data-export-folder]').click();
+      await page.locator('[data-save-notice]').waitFor();
+    },
+  },
+  {
+    name: 'clash-notice',
+    state: 'export',
+    normalOnly: true,
+    reach: async (page) => {
+      await page.locator('[data-choose-folder="14"]').click();
+      await page.locator('[data-choose-folder="15"]').click();
+      await page.locator('[data-comp="14"] input[type="checkbox"]').check();
+      await page.locator('[data-comp="15"] input[type="checkbox"]').check();
+      await page.locator('[data-export-folder]').click();
+      await page.locator('[data-clash-notice]').waitFor();
+    },
+  },
+  { name: 'settings', state: 'export', reach: go('[data-comp-settings="11"]') },
+  {
+    name: 'settings-all-open',
+    state: 'export',
+    reach: async (page) => {
+      await page.locator('[data-comp-settings="11"]').click();
+      const closed = page.locator('details.fold:not([open]) > summary');
+      while (await closed.count()) await closed.first().click();
+      await page.locator('[data-mode="split"]').click();
+      await page.locator('.opt', { hasText: 'Extra comps' }).locator('input').check();
+    },
+  },
+  { name: 'project-settings', state: 'export', reach: go('[data-open-project-settings]') },
+  {
+    name: 'fonts',
+    state: 'fonts',
+    reach: async (page) => {
+      await tickFirst(page, 1);
+      await page.locator('[data-export-folder]').click();
+      await page.locator('[data-fonts]').waitFor();
+    },
+  },
+  {
+    name: 'exporting',
+    state: 'exporting',
+    reach: async (page) => {
+      await ownFolders(page);
+      await tickFirst(page, 2);
+      await page.locator('[data-export-folder]').click();
+      await page.locator('[data-run="running"]').waitFor();
+    },
+  },
+  {
+    name: 'done-folders',
+    state: 'export',
+    reach: async (page) => {
+      await ownFolders(page);
+      await tickFirst(page, 2);
+      await page.locator('[data-export-folder]').click();
+      await page.locator('[data-run="done"]').waitFor({ timeout: 20_000 });
+    },
+  },
+  {
+    name: 'done-blitframe-validator',
+    state: 'blitframe',
+    reach: async (page) => {
+      await tickFirst(page, 2);
+      await page.locator('[data-export-blitframe]').click();
+      await page.locator('[data-run="done"]').waitFor({ timeout: 20_000 });
+      await page.locator('[data-validator-toggle]').click();
+    },
+  },
+  {
+    name: 'send-failed',
+    state: 'send-fails',
+    reach: async (page) => {
+      await page.locator('[data-export-blitframe]').click();
+      await page.locator('[data-run-item="failed"]').waitFor({ timeout: 20_000 });
+    },
+  },
+  { name: 'account-menu', state: 'blitframe', reach: go('[data-account-menu]') },
+  { name: 'signed-out-menu', state: 'export', reach: go('[data-account-menu]') },
+  { name: 'connecting', state: 'connecting' },
+  { name: 'connect-error', state: 'connect-error' },
+  { name: 'empty', state: 'empty' },
+  { name: 'import-home', state: 'import' },
+  { name: 'import-signed-out', state: 'import&signedIn=0' },
+  { name: 'import-menu', state: 'import', reach: go('[data-import-local]') },
+  {
+    name: 'import-done',
+    state: 'import',
+    reach: async (page) => {
+      await page.locator('[data-import-local]').click();
+      await page.locator('[data-import-folder]').click();
+      await page.locator('[data-import-log]', { hasText: 'Imported' }).waitFor({ timeout: 20_000 });
+    },
+  },
+  {
+    name: 'import-picker',
+    state: 'import',
+    reach: async (page) => {
+      await page.locator('[data-import-blitframe]').click();
+      await page.locator('[data-pick-project="p-1"] input').check();
+      await page.locator('[data-pick-project="p-1"] select[aria-label="Version"]').waitFor();
+    },
+  },
+  {
+    name: 'reports-open',
+    state: 'export',
+    normalOnly: true,
+    reach: async (page) => {
+      await page.locator('[data-open-report="13"]').click();
+      await page.locator('#view-report', { hasText: 'Headline' }).waitFor();
+    },
+  },
+  { name: 'features', state: 'features' },
+  { name: 'features-empty', state: 'blitframe', reach: go('#tab-features') },
+];
+
+const SIZES = [
+  { name: 'narrow-short', width: 240, height: 420 },
+  { name: 'narrow', width: 280, height: 700 },
+  { name: 'docked', width: 360, height: 640 },
+  { name: 'half', width: 520, height: 600 },
+  { name: 'medium', width: 680, height: 560 },
+  { name: 'wide', width: 1000, height: 600 },
+];
+
+interface Problem {
+  kind: string;
+  what: string;
+}
+
+// Runs in the page: what a person would see as broken.
+function inspect(): Problem[] {
+  const problems: Problem[] = [];
+  const W = document.documentElement.clientWidth;
+  const H = document.documentElement.clientHeight;
+  const describe = (el: Element) =>
+    el.tagName.toLowerCase() +
+    (el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).join('.') : '') +
+    ' "' +
+    ((el as HTMLElement).innerText || el.getAttribute('aria-label') || '').trim().slice(0, 50) +
+    '"';
+  const visible = (el: Element) => {
+    const r = el.getBoundingClientRect();
+    if (r.width <= 1 || r.height <= 1) return false;
+    const s = getComputedStyle(el);
+    return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0;
+  };
+  const scrollParent = (el: Element): Element | null => {
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const o = getComputedStyle(p).overflowY;
+      if (o === 'auto' || o === 'scroll') return p;
+    }
+    return null;
+  };
+  const shownArea = (el: Element) => {
+    const r = el.getBoundingClientRect();
+    const sp = scrollParent(el);
+    const box = sp ? sp.getBoundingClientRect() : { top: 0, bottom: H };
+    return r.bottom > box.top && r.top < box.bottom;
+  };
+  // The part of an element a person can see: its box cut to every ancestor that clips its content.
+  const seen = (el: Element) => {
+    const r = el.getBoundingClientRect();
+    let { left, right, top, bottom } = r;
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const s = getComputedStyle(p);
+      if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+      const c = p.getBoundingClientRect();
+      left = Math.max(left, c.left);
+      right = Math.min(right, c.right);
+      top = Math.max(top, c.top);
+      bottom = Math.min(bottom, c.bottom);
+    }
+    return { left, right, top, bottom, empty: right - left < 1 || bottom - top < 1 };
+  };
+
+  if (document.documentElement.scrollWidth > W + 1)
+    problems.push({ kind: 'page scrolls sideways', what: document.documentElement.scrollWidth + ' > ' + W });
+
+  const all = [...document.querySelectorAll('body *')].filter(visible);
+  for (const el of all) {
+    const r = seen(el);
+    if (r.empty) continue;
+    if (r.right > W + 1 || r.left < -1)
+      problems.push({ kind: 'sticks out of the panel', what: describe(el) + ' ' + Math.round(r.left) + '..' + Math.round(r.right) });
+  }
+
+  const ellipsis = (el: Element) => getComputedStyle(el).textOverflow === 'ellipsis';
+  for (const el of all) {
+    const h = el as HTMLElement;
+    if (!h.innerText || !h.innerText.trim()) continue;
+    const cut = h.scrollWidth > h.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible';
+    if (!cut) continue;
+    if (!ellipsis(el)) {
+      if (getComputedStyle(el).overflowX === 'auto') continue;
+      problems.push({ kind: 'text cut off', what: describe(el) });
+      continue;
+    }
+    let titled = false;
+    for (let p: Element | null = el; p && !titled; p = p.parentElement) titled = !!p.getAttribute('title');
+    if (!titled) problems.push({ kind: 'shortened text with no tooltip', what: describe(el) });
+  }
+
+  for (const el of all.filter((e) => e.tagName === 'BUTTON')) {
+    const b = el as HTMLElement;
+    if (b.scrollHeight > b.clientHeight + 2 && getComputedStyle(b).height !== 'auto')
+      problems.push({ kind: 'button text wraps out', what: describe(el) });
+  }
+
+  const controls = all.filter((e) => e.matches('button, a[href], input, select, textarea, summary') && shownArea(e));
+  for (const el of controls) {
+    const label =
+      el.getAttribute('aria-label') ||
+      (el as HTMLElement).innerText?.trim() ||
+      el.getAttribute('title') ||
+      (el.id && document.querySelector('label[for="' + el.id + '"]')?.textContent) ||
+      el.closest('label')?.textContent?.trim() ||
+      el.getAttribute('placeholder');
+    if (!label) problems.push({ kind: 'control has no name', what: describe(el) });
+  }
+
+  // Menus and notices float over the screen on purpose: only controls on the same layer may not overlap.
+  const floating = (e: Element) => !!e.closest('.menu, .notice');
+  const solid = controls.filter((e) => !e.matches('input[type="checkbox"]'));
+  for (let i = 0; i < solid.length; i++) {
+    for (let j = i + 1; j < solid.length; j++) {
+      const a = solid[i];
+      const b = solid[j];
+      if (a.contains(b) || b.contains(a) || floating(a) !== floating(b)) continue;
+      const ra = seen(a);
+      const rb = seen(b);
+      if (ra.empty || rb.empty) continue;
+      const x = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
+      const y = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
+      if (x > 2 && y > 2) problems.push({ kind: 'controls overlap', what: describe(a) + ' / ' + describe(b) });
+    }
+  }
+
+  // One lime button at most on a screen, and the bars that hold a screen's actions stay in view.
+  const primaries = all.filter((e) => e.matches('button.primary') && shownArea(e));
+  if (primaries.length > 1) problems.push({ kind: 'more than one main button', what: primaries.map(describe).join(' / ') });
+  for (const bar of all.filter((e) => e.matches('.toolbar, .footer, .import-foot, .vbar'))) {
+    const r = bar.getBoundingClientRect();
+    if (r.bottom > H + 1 || r.top < 0)
+      problems.push({ kind: 'actions out of view', what: describe(bar) + ' ' + Math.round(r.top) + '..' + Math.round(r.bottom) });
+    const buttons = [...bar.querySelectorAll(':scope button:not(.link):not(.icon):not(.toggle)')].filter(visible);
+    const heights = new Set(buttons.map((b) => Math.round(b.getBoundingClientRect().height)));
+    if (heights.size > 1) problems.push({ kind: 'buttons in one bar differ in height', what: describe(bar) + ' ' + [...heights].join(', ') });
+  }
+  for (const area of all.filter((e) => e.matches('.comp-list, .scroll, .log, .run-list, .pick-list, .ann-list'))) {
+    if (area.getBoundingClientRect().height < 40) problems.push({ kind: 'no room left for content', what: describe(area) });
+  }
+  return problems;
+}
+
+async function check(page: Page, query: string, screen: Screen, shotPath: string) {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
+  await page.goto('/panel/index.html?' + query);
+  await page.locator('[data-account]').waitFor();
+  await page.waitForTimeout(350);
+  if (screen.reach) await screen.reach(page);
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: shotPath });
+  const problems = await page.evaluate(inspect);
+  expect(errors, 'console errors').toEqual([]);
+  expect(problems.map((p) => p.kind + ': ' + p.what)).toEqual([]);
+}
+
+for (const data of ['normal', 'many']) {
+  for (const size of SIZES) {
+    for (const screen of SCREENS.filter((x) => data === 'normal' || !x.normalOnly)) {
+      test(`${screen.name} · ${data} data · ${size.name} ${size.width}×${size.height}`, async ({ page }) => {
+        test.setTimeout(120_000);
+        await page.setViewportSize({ width: size.width, height: size.height });
+        const query = 'state=' + screen.state + (data === 'many' ? '&many=1' : '');
+        await check(page, query, screen, `test-results/layout/${data}/${size.name}/${screen.name}.png`);
+      });
+    }
+  }
+}
+
+for (const screen of SCREENS.filter((x) => !x.normalOnly)) {
+  test(`${screen.name} · light theme · many data`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 360, height: 640 });
+    await check(page, 'state=' + screen.state + '&many=1&theme=light', screen, `test-results/layout/light/${screen.name}.png`);
+  });
+}

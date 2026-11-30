@@ -1,0 +1,283 @@
+import type { AeLayer, AeProperty, ImportLogger, Lottie } from './types';
+import { applyProperty } from './properties';
+
+// Effects are layerData.ef[]: ty (0 slider, 1 angle, 2 colour, 5 group, 6 no value, ...), nm, mn (match name) and ef[] (parameters).
+// They are After Effects effects serialised by match name, so they are added back by match name.
+
+export function applyEffects(aeLayer: AeLayer, lottieEffects: Lottie[], frameRate: number, logger: ImportLogger | null): void {
+  if (!lottieEffects || lottieEffects.length === 0) return;
+  if (logger) logger.log('  [Effects] ' + lottieEffects.length + ' effect(s) on ' + aeLayer.name);
+
+  var effectsGroup = aeLayer.property('ADBE Effect Parade');
+  if (!effectsGroup) return;
+
+  for (var i = 0; i < lottieEffects.length; i++) {
+    var effData = lottieEffects[i];
+    try {
+      addEffect(effectsGroup, effData, frameRate, logger);
+    } catch (e) {
+      if (logger) logger.log('    [Effect] Failed to add ' + (effData.nm || effData.mn) + ': ' + e.toString());
+    }
+  }
+}
+
+function addEffect(effectsGroup: AeProperty, effData: Lottie, frameRate: number, logger: ImportLogger | null): void {
+  if (!effData.mn) {
+    if (logger) logger.log('    [Effect] Missing match name, skipping');
+    return;
+  }
+
+  var effect = effectsGroup.addProperty(effData.mn);
+  if (!effect) {
+    if (logger) logger.log('    [Effect] addProperty failed for ' + effData.mn);
+    return;
+  }
+
+  if (effData.nm) effect.name = effData.nm;
+  if (logger) logger.log('    [Effect] ' + effData.nm + ' (' + effData.mn + ')');
+
+  if (effData.en === 0 || effData.en === false) {
+    effect.enabled = false;
+  }
+
+  if (effData.ef && effData.ef.length > 0) {
+    applyEffectParams(effect, effData.ef, frameRate, logger);
+  }
+}
+
+interface LayerStyleDef {
+  cmd: number;
+  group: string;
+  props: Record<string, string>;
+}
+
+// Layer styles can only be added through their menu commands (on the selected layer); their properties are then set by name.
+const LAYER_STYLE_DEFS: { [key: number]: LayerStyleDef } = {
+  0: { cmd: 9008, group: 'frameFX', props: { c: 'color', s: 'size' } },
+  1: {
+    cmd: 9000,
+    group: 'dropShadow',
+    props: {
+      c: 'color',
+      o: 'opacity',
+      ga: 'useGlobalAngle',
+      a: 'localLightingAngle',
+      s: 'blur',
+      d: 'distance',
+      ch: 'chokeMatte',
+      bm: 'mode2',
+      no: 'noise',
+      lc: 'layerConceals',
+    },
+  },
+  2: {
+    cmd: 9001,
+    group: 'innerShadow',
+    props: {
+      c: 'color',
+      o: 'opacity',
+      ga: 'useGlobalAngle',
+      a: 'localLightingAngle',
+      s: 'blur',
+      d: 'distance',
+      ch: 'chokeMatte',
+      bm: 'mode2',
+      no: 'noise',
+    },
+  },
+  3: {
+    cmd: 9002,
+    group: 'outerGlow',
+    props: {
+      c: 'color',
+      o: 'opacity',
+      s: 'blur',
+      r: 'inputRange',
+      ch: 'chokeMatte',
+      tc: 'glowTechnique',
+      bm: 'mode2',
+      no: 'noise',
+      j: 'shadingNoise',
+    },
+  },
+  4: {
+    cmd: 9003,
+    group: 'innerGlow',
+    props: {
+      c: 'color',
+      o: 'opacity',
+      s: 'blur',
+      r: 'inputRange',
+      sr: 'innerGlowSource',
+      ch: 'chokeMatte',
+      bm: 'mode2',
+      no: 'noise',
+      j: 'shadingNoise',
+    },
+  },
+  5: {
+    cmd: 9004,
+    group: 'bevelEmboss',
+    props: {
+      bs: 'bevelStyle',
+      bt: 'bevelTechnique',
+      sr: 'strengthRatio',
+      bd: 'bevelDirection',
+      s: 'blur',
+      sf: 'softness',
+      ga: 'useGlobalAngle',
+      a: 'localLightingAngle',
+      ll: 'localLightingAltitude',
+      hm: 'highlightMode',
+      hc: 'highlightColor',
+      ho: 'highlightOpacity',
+      sm: 'shadowMode',
+      sc: 'shadowColor',
+      so: 'shadowOpacity',
+    },
+  },
+  6: {
+    cmd: 9005,
+    group: 'chromeFX',
+    props: { bm: 'mode2', c: 'color', o: 'opacity', a: 'localLightingAngle', d: 'distance', s: 'blur', in: 'invert' },
+  },
+  7: { cmd: 9006, group: 'solidFill', props: { bm: 'mode2', c: 'color', so: 'opacity' } },
+  8: {
+    cmd: 9007,
+    group: 'gradientFill',
+    props: { bm: 'mode2', o: 'opacity', gs: 'gradientSmoothness', a: 'angle', gt: 'type', re: 'reverse', al: 'align', s: 'scale', of: 'offset' },
+  },
+};
+
+export function applyLayerStyles(aeLayer: AeLayer, layerStyles: Lottie[], frameRate: number, logger: ImportLogger | null): void {
+  if (!aeLayer.property('ADBE Layer Styles')) {
+    if (logger) {
+      logger.log('  [Warn] Layer Styles unavailable on ' + aeLayer.name);
+    }
+    return;
+  }
+  if (logger) {
+    logger.log('  [Layer Styles] ' + layerStyles.length + ' style(s) on ' + aeLayer.name);
+  }
+
+  var comp = aeLayer.containingComp;
+  if (app.project.activeItem !== comp) {
+    comp.openInViewer();
+  }
+  var selected = comp.selectedLayers;
+  for (var i = 0; i < selected.length; i++) {
+    selected[i].selected = false;
+  }
+  aeLayer.selected = true;
+
+  for (var s = 0; s < layerStyles.length; s++) {
+    var styleData = layerStyles[s];
+    var def = LAYER_STYLE_DEFS[styleData.ty];
+    var styleName = styleData.nm || 'ty=' + styleData.ty;
+    if (!def) {
+      if (logger) {
+        logger.log('    [Warn] Unsupported layer style ' + styleName);
+      }
+      continue;
+    }
+
+    try {
+      app.executeCommand(def.cmd);
+    } catch (e) {
+      if (logger) {
+        logger.log('    [Warn] Could not add layer style ' + styleName + ': ' + e.toString());
+      }
+      continue;
+    }
+
+    var group = aeLayer.property('ADBE Layer Styles').property(def.group + '/enabled');
+    if (!group || !group.enabled) {
+      if (logger) {
+        logger.log('    [Warn] Layer style ' + styleName + ' did not activate');
+      }
+      continue;
+    }
+    if (logger) {
+      logger.log('    [Style] ' + styleName + ' (' + def.group + ')');
+    }
+
+    for (var key in def.props) {
+      if (!def.props.hasOwnProperty(key) || styleData[key] === undefined) {
+        continue;
+      }
+      var aeProp = group.property(def.group + '/' + def.props[key]);
+      if (!aeProp) {
+        if (logger) {
+          logger.log('      [Warn] ' + def.group + '/' + def.props[key] + ' not found');
+        }
+        continue;
+      }
+      try {
+        applyProperty(aeProp, styleData[key], frameRate, logger);
+      } catch (e2) {
+        if (logger) {
+          logger.log('      [Warn] ' + def.group + '/' + def.props[key] + ' failed: ' + e2.toString());
+        }
+      }
+    }
+
+    if (styleData.ty === 8 && styleData.gf && logger) {
+      logger.log('      [Warn] Gradient Overlay colors cannot be set by script, left at default');
+    }
+  }
+
+  aeLayer.selected = false;
+}
+
+// Parameters: ty 0 slider, 1 angle, 2 colour, 3 point, 4 checkbox, 5 group, 6 no value, 7 dropdown, 9 2D point, 10 3D point; v is the
+// value (a Lottie property); ix the 1-based index, the last resort when neither match name nor name finds the parameter.
+function applyEffectParams(effect: AeProperty, params: Lottie[], frameRate: number, logger: ImportLogger | null): void {
+  for (var i = 0; i < params.length; i++) {
+    var param = params[i];
+    if (param.ty === 6) continue;
+
+    var aeParam = null;
+    try {
+      if (param.mn) aeParam = effect.property(param.mn);
+    } catch (e) {
+      // try the name next
+    }
+    // After Effects renumbers some effects' match names between versions (Hue/Saturation's Master Lightness is -0005 in older files
+    // and -0006 in 2026), so a match name that lands on a differently named parameter is not trusted.
+    if (aeParam && param.nm && aeParam.name !== param.nm) {
+      var byName = null;
+      try {
+        byName = effect.property(param.nm);
+      } catch (e3) {
+        // keep the match name's parameter
+      }
+      if (byName) aeParam = byName;
+    }
+    if (!aeParam && param.nm) {
+      try {
+        aeParam = effect.property(param.nm);
+      } catch (e1) {
+        // try the index next
+      }
+    }
+    if (!aeParam && param.ix !== undefined) {
+      try {
+        aeParam = effect.property(param.ix);
+      } catch (e2) {
+        // unresolved, reported below
+      }
+    }
+    if (!aeParam) {
+      if (logger) logger.log('      [Param] ' + (param.nm || param.mn || '#' + (i + 1)) + ' unresolved, skipped');
+      continue;
+    }
+
+    if (param.v !== undefined) {
+      try {
+        applyProperty(aeParam, param.v, frameRate, logger);
+      } catch (e) {
+        if (logger) logger.log('      [Param] ' + (param.nm || param.mn) + ' failed: ' + e.toString());
+      }
+    }
+  }
+}

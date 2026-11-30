@@ -1,0 +1,187 @@
+import { header, type HttpClient, type HttpResponse } from '../net/http';
+import type { Multipart, Page, Project, Upload, Variation, Version, VersionExport, ZipImport } from './types';
+
+// Blitframe's REST API with the signed-in person's access token. A 401 refreshes the token once and repeats the request; a 429 waits as
+// the server says, twice at most.
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly retryAfterSeconds: number | null = null,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+export interface TokenSource {
+  accessToken(): Promise<string>;
+  // Called after a 401: refresh and answer true to try once more, or false when the person must connect again.
+  rejected(): Promise<boolean>;
+}
+
+export interface CreatedProject {
+  project?: Project;
+  import?: ZipImport;
+}
+
+export interface ImportedPackage {
+  version?: Version;
+  import?: ZipImport;
+}
+
+const MAX_RATE_LIMIT_WAIT_SECONDS = 30;
+
+export class BlitframeApi {
+  constructor(
+    private readonly http: HttpClient,
+    private readonly apiBase: string,
+    private readonly tokens: TokenSource,
+    private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  ) {}
+
+  listProjects(query: { q?: string; before?: string | null; limit?: number } = {}, signal?: AbortSignal): Promise<Page<Project>> {
+    return this.json('GET', '/projects' + queryString({ q: query.q, before: query.before, limit: query.limit }), undefined, { signal });
+  }
+
+  getProject(projectId: string, signal?: AbortSignal): Promise<Project> {
+    return this.json('GET', '/projects/' + projectId, undefined, { signal });
+  }
+
+  async createProject(
+    name: string,
+    zipUploadId: string,
+    fontLicenseAccepted: boolean,
+    idempotencyKey: string,
+    signal?: AbortSignal,
+  ): Promise<CreatedProject> {
+    const res = await this.send('POST', '/projects', { name, zipUploadId, fontLicenseAccepted }, { idempotencyKey, signal, timeoutMs: 120_000 });
+    return res.status === 202 ? { import: parse(res) } : { project: parse(res) };
+  }
+
+  listVariations(projectId: string, signal?: AbortSignal): Promise<Page<Variation>> {
+    return this.json('GET', '/projects/' + projectId + '/variations' + queryString({ limit: 100 }), undefined, { signal });
+  }
+
+  listVersions(projectId: string, variation: string, before?: string | null, signal?: AbortSignal): Promise<Page<Version>> {
+    return this.json('GET', '/projects/' + projectId + '/versions' + queryString({ variation, before, limit: 50 }), undefined, { signal });
+  }
+
+  getVersion(versionId: string, signal?: AbortSignal): Promise<Version> {
+    return this.json('GET', '/versions/' + versionId, undefined, { signal });
+  }
+
+  async importPackage(
+    projectId: string,
+    request: { zipUploadId: string; expectedHeadVersionId: string | null; fontLicenseAccepted: boolean; variation: string },
+    idempotencyKey: string,
+    signal?: AbortSignal,
+  ): Promise<ImportedPackage> {
+    const res = await this.send('POST', '/projects/' + projectId + '/package', request, { idempotencyKey, signal, timeoutMs: 120_000 });
+    return res.status === 202 ? { import: parse(res) } : { version: parse(res) };
+  }
+
+  getImport(projectId: string, importId: string, waitSeconds: number, signal?: AbortSignal): Promise<ZipImport> {
+    return this.json('GET', '/projects/' + projectId + '/package/' + importId, undefined, { wait: waitSeconds, signal });
+  }
+
+  createUpload(fileName: string, sizeBytes: number, signal?: AbortSignal): Promise<Upload> {
+    return this.json('POST', '/uploads', { fileName, sizeBytes }, { signal });
+  }
+
+  uploadPartUrls(uploadId: string, partNumbers: number[], signal?: AbortSignal): Promise<Multipart> {
+    return this.json('POST', '/uploads/' + uploadId + '/parts', { partNumbers }, { signal });
+  }
+
+  completeUpload(uploadId: string, parts: { partNumber: number; etag: string }[] | null, signal?: AbortSignal): Promise<Upload> {
+    return this.json('POST', '/uploads/' + uploadId + '/complete', parts ? { parts } : undefined, { wait: 50, signal, timeoutMs: 120_000 });
+  }
+
+  async deleteUpload(uploadId: string): Promise<void> {
+    await this.send('DELETE', '/uploads/' + uploadId, undefined, {});
+  }
+
+  exportVersion(versionId: string, signal?: AbortSignal): Promise<VersionExport> {
+    return this.json('POST', '/versions/' + versionId + '/export', undefined, { signal });
+  }
+
+  getExport(versionId: string, exportId: string, waitSeconds: number, signal?: AbortSignal): Promise<VersionExport> {
+    return this.json('GET', '/versions/' + versionId + '/export/' + exportId, undefined, { wait: waitSeconds, signal });
+  }
+
+  private async json<T>(method: string, path: string, body: unknown, options: SendOptions): Promise<T> {
+    return parse<T>(await this.send(method, path, body, options));
+  }
+
+  private async send(method: string, path: string, body: unknown, options: SendOptions): Promise<HttpResponse> {
+    let refreshed = false;
+    let rateLimited = 0;
+    for (;;) {
+      const headers: Record<string, string> = {
+        Authorization: 'Bearer ' + (await this.tokens.accessToken()),
+        Accept: 'application/json',
+      };
+      if (body !== undefined) headers['Content-Type'] = 'application/json';
+      if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
+      // The server holds the answer for up to wait seconds, so the request may take that long plus the trip.
+      if (options.wait) headers.Prefer = 'wait=' + options.wait;
+      const res = await this.http({
+        method,
+        url: this.apiBase + path,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: options.signal,
+        timeoutMs: options.timeoutMs ?? (options.wait ? (options.wait + 30) * 1000 : 60_000),
+      });
+      if (res.status === 401 && !refreshed) {
+        refreshed = true;
+        if (await this.tokens.rejected()) continue;
+      }
+      if (res.status === 429 && rateLimited < 2) {
+        const wait = Number(header(res, 'retry-after'));
+        if (isFinite(wait) && wait >= 0 && wait <= MAX_RATE_LIMIT_WAIT_SECONDS) {
+          rateLimited += 1;
+          await this.sleep(wait * 1000);
+          continue;
+        }
+      }
+      if (res.status >= 400) throw toApiError(res);
+      return res;
+    }
+  }
+}
+
+interface SendOptions {
+  idempotencyKey?: string;
+  wait?: number;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+function parse<T>(res: HttpResponse): T {
+  if (res.body.length === 0) return undefined as T;
+  return JSON.parse(res.body.toString('utf8')) as T;
+}
+
+function toApiError(res: HttpResponse): ApiError {
+  let code = 'http_' + res.status;
+  let message = 'Blitframe answered ' + res.status + '.';
+  try {
+    const body = JSON.parse(res.body.toString('utf8')) as { error?: { code?: string; message?: string } };
+    if (body.error?.code) code = body.error.code;
+    if (body.error?.message) message = body.error.message;
+  } catch {
+    // not JSON: keep the status
+  }
+  const retry = Number(header(res, 'retry-after'));
+  return new ApiError(res.status, code, message, isFinite(retry) ? retry : null);
+}
+
+function queryString(values: Record<string, string | number | null | undefined>): string {
+  const parts = Object.entries(values)
+    .filter(([, v]) => v !== undefined && v !== null && v !== '')
+    .map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(String(v)));
+  return parts.length ? '?' + parts.join('&') : '';
+}

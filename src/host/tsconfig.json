@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES5",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "noLib": true,
+    "strict": true,
+    "useUnknownInCatchVariables": false,
+    "noUnusedLocals": true,
+    "noEmit": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "types": [
+      "./global",
+      "../../node_modules/types-for-adobe/AfterEffects/24.0",
+      "../../node_modules/types-for-adobe/shared/global",
+      "../../node_modules/types-for-adobe/shared/JavaScript",
+      "../../node_modules/types-for-adobe/shared/PlugPlugExternalObject"
+    ]
+  },
+  "include": ["./**/*.ts", "../shared/**/*.ts"]
+}

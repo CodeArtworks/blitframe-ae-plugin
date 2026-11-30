@@ -1,0 +1,87 @@
+// Blitframe's REST API, as much of it as the panel uses (the /v1 routes a signed-in app may call).
+
+export interface Page<T> {
+  items: T[];
+  next: string | null;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  createdAt: string;
+  headVersionId: string | null;
+  renderable: boolean | null;
+  copiedFromVersionId: string | null;
+  thumbnailUrl?: string | null;
+}
+
+export interface Variation {
+  name: string;
+  headVersionId: string | null;
+  createdAt: string;
+}
+
+export interface Version {
+  id: string;
+  projectId: string;
+  parentVersionId: string | null;
+  number: number;
+  message: string;
+  createdAt: string;
+  composition: { width: number; height: number; frameRate: number; durationSeconds: number; frameCount: number } | null;
+  renderable: boolean;
+  problems: string[];
+  warnings: string[];
+  name: string | null;
+}
+
+export type UploadStatus = 'open' | 'processing' | 'ready' | 'failed';
+
+export interface ApiErrorBody {
+  code: string;
+  message: string;
+}
+
+export interface Upload {
+  id: string;
+  status: UploadStatus;
+  url: string | null;
+  method: string | null;
+  expiresAt: string;
+  multipart?: Multipart | null;
+  error?: ApiErrorBody | null;
+}
+
+export interface Multipart {
+  partSize: number;
+  partCount: number;
+  urlsExpireAt: string;
+  parts: { partNumber: number; url: string }[];
+}
+
+export type ZipImportStatus = 'queued' | 'importing' | 'succeeded' | 'failed';
+
+export interface ZipImport {
+  id: string;
+  projectId: string;
+  status: ZipImportStatus;
+  versionId: string | null;
+  error: ApiErrorBody | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export type VersionExportStatus = 'queued' | 'building' | 'ready' | 'failed';
+
+export interface VersionExport {
+  id: string;
+  versionId: string;
+  status: VersionExportStatus;
+  fileName: string;
+  url: string | null;
+  sizeBytes: number | null;
+  error: ApiErrorBody | null;
+  createdAt: string;
+  finishedAt: string | null;
+  expiresAt: string;
+}
