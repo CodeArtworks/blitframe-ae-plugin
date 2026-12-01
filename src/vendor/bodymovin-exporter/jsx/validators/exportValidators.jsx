@@ -93,6 +93,10 @@
 //       Layer blending mode is Darker Color, Divide, or Lighter Color.
 //       Emitted from validateBlendMode (per-layer in prepareLayer).
 //
+//   ruleIds.NESTED_TRACK_MATTE       'layer.nested_track_matte_unsupported'
+//       A track matte layer has a track matte of its own, which is not exported.
+//       Emitted from validateNestedTrackMatte (per-layer in prepareLayer, hidden layers included).
+//
 // To change how a rule is reported (error vs warning vs info), edit the
 // severityByRule table just below. To add a new rule: add an id in
 // bm_validationManager.ruleIds, give it a default severity in
@@ -135,6 +139,7 @@ $.__bodymovin.bm_exportValidators = (function () {
     severityByRule[ruleIds.MASK_MODE]             = severities.ERROR;
     severityByRule[ruleIds.MASK_EXPANSION]        = severities.ERROR;
     severityByRule[ruleIds.BLEND_MODE]            = severities.ERROR;
+    severityByRule[ruleIds.NESTED_TRACK_MATTE]    = severities.WARNING;
 
     // Single sink the rules use instead of calling validation.error /
     // validation.warning directly. Looks the severity up from the table
@@ -756,6 +761,10 @@ $.__bodymovin.bm_exportValidators = (function () {
             unsupportedBlendModeNames[BlendingMode.DARKER_COLOR] = 'Darker Color';
             unsupportedBlendModeNames[BlendingMode.DIVIDE] = 'Divide';
             unsupportedBlendModeNames[BlendingMode.LIGHTER_COLOR] = 'Lighter Color';
+            unsupportedBlendModeNames[BlendingMode.STENCIL_ALPHA] = 'Stencil Alpha';
+            unsupportedBlendModeNames[BlendingMode.STENCIL_LUMA] = 'Stencil Luma';
+            unsupportedBlendModeNames[BlendingMode.SILHOUETE_ALPHA] = 'Silhouette Alpha';
+            unsupportedBlendModeNames[BlendingMode.SILHOUETTE_LUMA] = 'Silhouette Luma';
         }
     } catch (e) {
         // BlendingMode unavailable - validator becomes a no-op.
@@ -779,6 +788,19 @@ $.__bodymovin.bm_exportValidators = (function () {
         );
     }
 
+    function validateNestedTrackMatte(layerInfo) {
+        if (!layerInfo || layerInfo.isTrackMatte !== true || layerInfo.hasTrackMatte !== true) {
+            return;
+        }
+        emit(
+            ruleIds.NESTED_TRACK_MATTE,
+            'This layer is a track matte and has its own track matte. Only its use as a matte is exported, so its own matte does not apply.',
+            ctxFromLayer(layerInfo, {
+                propertyPath: 'Layer/TrackMatte',
+            })
+        );
+    }
+
     // ------------------------------------------------------ public surface
 
     ob.validateLayerMotionBlur = validateLayerMotionBlur;
@@ -795,6 +817,7 @@ $.__bodymovin.bm_exportValidators = (function () {
     ob.validateSourceFormat = validateSourceFormat;
     ob.validateMask = validateMask;
     ob.validateBlendMode = validateBlendMode;
+    ob.validateNestedTrackMatte = validateNestedTrackMatte;
 
     // Exposed so tests / other helpers can introspect the whitelist.
     ob.supportedEffectsByMatchName = supportedEffectsByMatchName;

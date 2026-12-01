@@ -30,6 +30,9 @@ $.__bodymovin.bm_keyframeHelper = (function () {
             }
             return value;
         default:
+            if (property.matchName === 'ADBE Time Remapping') {
+                return value;
+            }
             return roundFlag ? bm_generalUtils.roundNumber(value, 3) :  value;
         }
     }

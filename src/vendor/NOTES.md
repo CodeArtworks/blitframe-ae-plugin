@@ -1,25 +1,26 @@
 # Vendored code
 
 Copied, not rewritten: these folders decide what an export contains, and `data.json` must stay identical to the
-1.0.19 exporter's for the same composition. Change them only with a reason, list the change here, and run the corpus
+1.0.25 exporter's for the same composition. Change them only with a reason, list the change here, and run the corpus
 (`npm run corpus`) before and after.
 
 ## bodymovin-exporter
 
-The After Effects side of the 1.0.19 exporter: a modified Bodymovin 5.12.1 (MIT, see `bodymovin-exporter/LICENSE`) plus
+The After Effects side of the 1.0.25 exporter: a modified Bodymovin 5.12.1 (MIT, see `bodymovin-exporter/LICENSE`) plus
 Blitframe's validator (`jsx/validators/`). Source: `blitframe_ae_extension/com.blitframe.ae` in the engine repository,
-branch `dev_november_bugfixes2026`, version 1.0.19. The build copies the folder unchanged into the package; the panel loads
+branch `dev_december_bugfixes2026`, version 1.0.25. The build copies the folder unchanged into the package; the panel loads
 `jsx/initializer.jsx` with `$.evalFile`.
 
-Changes from 1.0.19:
+Changes from 1.0.25:
 
 | File | Change | Why |
 |---|---|---|
 | `jsx/utils/ProjectParser.jsx` | `getGradientData` finds a gradient by the exact stored names (`Utf8` chunk with its length), starts at the composition's own definition, and skips a name After Effects did not store (a default "Gradient Fill") instead of restarting the search | It read the wrong gradient, or none, when scenes reused layer and shape names or a gradient kept its default name: 18 of 156 gradients in the test corpus were wrong, now 0 |
 | `jsx/initializer.jsx` | No longer loads `importers/lottieImporter.jsx` | Bodymovin's own importer, used only by its old screen; this panel has its own importer |
-| `jsx/helpers/settingsHelper.jsx` | `shouldRenderAudio` keeps reading the composition's audio setting; 1.0.19 always returns false | Audio layers export as mp3 files that go up with the project and can be a render's audio track |
-| `jsx/helpers/materialAssignmentHelper.jsx` | Reads the project file only for a composition with a 3D model layer | 1.0.19 read the whole saved project on every export in After Effects 2024 and later, with or without 3D models |
+| `jsx/helpers/settingsHelper.jsx` | `shouldRenderAudio` keeps reading the composition's audio setting; 1.0.25 always returns false | Audio layers export as mp3 files that go up with the project and can be a render's audio track |
+| `jsx/helpers/materialAssignmentHelper.jsx` | Reads the project file only for a composition with a 3D model layer | 1.0.25 reads the whole saved project on every export in After Effects 2024 and later, with or without 3D models |
 | `jsx/helpers/materialAssignmentHelper.jsx` | Writes a model's `mats` only when every material has opacity, roughness, metallic, emission and emission intensity | After Effects has them from 2027 on; the engine reads all five, so without them it fails on the model |
+| `jsx/validators/exportValidators.jsx`, `validationManager.jsx`, `jsx/elements/layerElement.jsx` | Warns when a track matte layer has a track matte of its own (`layer.nested_track_matte_unsupported`), hidden layers included | 1.0.25 exports such a layer only as a matte, so its own matte is dropped without a word |
 
 Removed, because nothing in a standard export uses them: `jsx/importers/`, `jsx/escodegen_.jsx` (never loaded),
 `assets/player/` (player downloads and banner exports), `assets/svg/`, `assets/fonts/`, and the unused audio template

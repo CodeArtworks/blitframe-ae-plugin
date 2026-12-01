@@ -215,7 +215,7 @@ $.__bodymovin.bm_textHelper = (function () {
     function exportAnimators(layerInfo, animatorArr, frameRate, stretch) {
         var i, len = layerInfo.numProperties;
         for (i = 0; i < len; i += 1) {
-            if (layerInfo.property(i + 1).matchName === "ADBE Text Animator") {
+            if (layerInfo.property(i + 1).matchName === "ADBE Text Animator" && layerInfo.property(i + 1).enabled) {
                 var animatorOb = {};
                 bm_textAnimatorHelper.exportAnimator(layerInfo.property(i + 1), animatorOb, frameRate, stretch);
                 animatorArr.push(animatorOb);

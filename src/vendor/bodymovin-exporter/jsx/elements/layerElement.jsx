@@ -53,6 +53,9 @@ $.__bodymovin.bm_layerElement = (function () {
             bm_exportValidators.validateSourceFormat(layerInfo);
             bm_exportValidators.validateBlendMode(layerInfo);
         }
+        if (bm_exportValidators && layerInfo.guideLayer !== true) {
+            bm_exportValidators.validateNestedTrackMatte(layerInfo);
+        }
 
         if (layerType === layerTypes.light
             || layerType === layerTypes.pholderStill
@@ -74,6 +77,13 @@ $.__bodymovin.bm_layerElement = (function () {
         }
         
         if (layerInfo.enabled === false && layerType !== layerTypes.data) {
+            layerData.enabled = false;
+            layerData.render = false;
+        }
+        if (layerInfo.blendingMode === BlendingMode.STENCIL_ALPHA
+            || layerInfo.blendingMode === BlendingMode.STENCIL_LUMA
+            || layerInfo.blendingMode === BlendingMode.SILHOUETE_ALPHA
+            || layerInfo.blendingMode === BlendingMode.SILHOUETTE_LUMA) {
             layerData.enabled = false;
             layerData.render = false;
         }
@@ -108,7 +118,12 @@ $.__bodymovin.bm_layerElement = (function () {
             layerData.parent = layerInfo.parent.index;
         }
         
-        if (layerInfo.hasTrackMatte) {
+        if (layerInfo.isTrackMatte) {
+            if (layerInfo.isValid !== false) {
+                layerData.render = true;
+                layerData.td = 1;
+            }
+        } else if (layerInfo.hasTrackMatte) {
             switch (layerInfo.trackMatteType) {
             case TrackMatteType.ALPHA:
                 layerData.tt = 1;
@@ -127,11 +142,6 @@ $.__bodymovin.bm_layerElement = (function () {
                 layerData.tp = layerInfo.trackMatteLayer.index;
             } else {
                 layerData.tp = layerInfo.index - 1;
-            }
-        } else if (layerInfo.isTrackMatte) {
-            if (layerInfo.isValid !== false) {
-                layerData.render = true;
-                layerData.td = 1;
             }
         }
         return layerData;
@@ -259,7 +269,10 @@ $.__bodymovin.bm_layerElement = (function () {
             layerData.mb = true;
         }
         layerData.bm = bm_blendModes.getBlendMode(layerInfo.blendingMode);
-        
+        if (layerInfo.preserveTransparency) {
+            layerData.put = 1;
+        }
+
         completeCallback();
     }
 

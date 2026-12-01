@@ -41,6 +41,7 @@ $.__bodymovin.bm_validationManager = (function () {
         MASK_MODE: 'mask.mode_unsupported',
         MASK_EXPANSION: 'mask.expansion_unsupported',
         BLEND_MODE: 'layer.blend_mode_unsupported',
+        NESTED_TRACK_MATTE: 'layer.nested_track_matte_unsupported',
         MATERIAL_UNSAVED: 'model.material_project_unsaved',
         MATERIAL_ASSIGNMENT: 'model.material_assignment_mismatch',
     };
