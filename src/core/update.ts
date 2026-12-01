@@ -2,7 +2,7 @@ import type { HttpClient } from './net/http';
 import type { KeyValueStore } from './store';
 
 // A ZXP cannot update itself, so the panel looks once a day at the repository's latest release and says when a newer version is out.
-// Every push to main publishes one (.github/workflows/release.yml). Any failure is silent: the check is a courtesy.
+// Each pushed version tag publishes one (.github/workflows/release.yml). Any failure is silent: the check is a courtesy.
 
 export const REPOSITORY = 'CodeArtworks/blitframe-ae-plugin';
 export const LATEST_RELEASE_URL = 'https://api.github.com/repos/' + REPOSITORY + '/releases/latest';
