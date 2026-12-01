@@ -153,6 +153,7 @@ if (!Function.prototype.bm_bind) (function(){
   'utils/imageSeqHelper.jsx',
   'helpers/boundingBox.jsx',
   'helpers/blendModes.jsx',
+  'helpers/materialAssignmentHelper.jsx',
   'elements/layerElement.jsx',
   'projectManager.jsx',
   'compsManager.jsx',

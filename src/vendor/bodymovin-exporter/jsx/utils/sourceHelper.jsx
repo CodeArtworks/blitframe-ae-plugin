@@ -613,7 +613,7 @@ $.__bodymovin.bm_sourceHelper = (function () {
         var currentSource = currentSourceData.source;
         var sourceFile = currentSource.file;
         var sourceExtension = sourceFile ? sourceFile.name.substr(sourceFile.name.lastIndexOf('.') + 1).toLowerCase() : '';
-        var copyWebImage = sourceExtension === 'png' || sourceExtension === 'jpg' || sourceExtension === 'jpeg';
+        var copyWebImage = sourceExtension === 'png' || sourceExtension === 'jpg' || sourceExtension === 'jpeg' || sourceExtension === 'webp';
         var imageName = getImageName(currentSourceData.source_name, 'img_' + currentExportingImage, copyWebImage ? sourceExtension : 'png', metadata);
 
         var renderFileData = bm_fileManager.createFile(imageName, ['raw','images']);

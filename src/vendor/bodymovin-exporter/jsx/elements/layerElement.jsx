@@ -20,6 +20,7 @@ $.__bodymovin.bm_layerElement = (function () {
     var bm_dataHelper = $.__bodymovin.bm_dataHelper;
     var settingsHelper = $.__bodymovin.bm_settingsHelper;
     var bm_exportValidators = $.__bodymovin.bm_exportValidators;
+    var bm_materialAssignmentHelper = $.__bodymovin.bm_materialAssignmentHelper;
 
     var completeCallback;
 
@@ -28,13 +29,14 @@ $.__bodymovin.bm_layerElement = (function () {
     function prepareLayer(layerInfo, shouldIncludeAVAssets) {
         var layerData = {};
         var layerType = getLayerType(layerInfo);
+        var isMaterialLayer = bm_materialAssignmentHelper.isMaterialLayer(layerInfo);
 
         // Skip validation entirely for layers the user has switched off
         // in the timeline (eye icon) or marked as guide, unless the comp
         // settings explicitly include hidden / guide layers in the
         // export. No point flagging issues on layers that won't ship.
         var willExport = true;
-        if (layerInfo.enabled === false && !settingsHelper.shouldIncludeHiddenLayers()) {
+        if (layerInfo.enabled === false && !settingsHelper.shouldIncludeHiddenLayers() && !isMaterialLayer) {
             willExport = false;
         }
         if (layerInfo.guideLayer === true && !settingsHelper.shouldIncludeGuidedLayers()) {
@@ -74,6 +76,11 @@ $.__bodymovin.bm_layerElement = (function () {
         if (layerInfo.enabled === false && layerType !== layerTypes.data) {
             layerData.enabled = false;
             layerData.render = false;
+        }
+        if (isMaterialLayer) {
+            layerData.mt = 1;
+            layerData.hd = true;
+            layerData.render = true;
         }
         if(layerInfo.threeDLayer){
             layerData.ddd = 1;
@@ -229,12 +236,15 @@ $.__bodymovin.bm_layerElement = (function () {
             bm_audioHelper.exportAudio(layerInfo, layerData, frameRate);
         } else if (lType === layerTypes.data) {
             bm_dataHelper.exportData(layerInfo, layerData, frameRate);
+        } else if (lType === layerTypes.model) {
+            bm_materialAssignmentHelper.exportMaterials(layerInfo, layerData, frameRate);
         }
         // Adjustment layers are AVLayers backed by a solid source; ty has
         // already been remapped to nullLayer above, so test the AE flag.
         if (layerInfo.adjustmentLayer === true) {
-            layerData.sw = layerInfo.source.width;
-            layerData.sh = layerInfo.source.height;
+            var adjustmentSize = layerInfo.source ? layerInfo.source : layerInfo.containingComp;
+            layerData.sw = adjustmentSize.width;
+            layerData.sh = adjustmentSize.height;
         }
         layerData.ip = layerInfo.inPoint * frameRate;
         layerData.op = layerInfo.outPoint * frameRate;

@@ -280,6 +280,7 @@ $.__bodymovin.bm_renderManager = (function () {
         expressionHelper.setCallbacks(expressionsStarted, expressionsSaved);
         expressionHelper.reset();
         essentialPropertiesHelper.reset();
+        $.__bodymovin.bm_materialAssignmentHelper.reset();
 
         if(!bm_fileManager.createTemporaryFolder()) {
             return;
