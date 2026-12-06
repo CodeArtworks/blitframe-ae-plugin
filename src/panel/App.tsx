@@ -12,14 +12,16 @@ import { useConnection, usePanelWidth, usePoll, useStored } from './hooks';
 import { ImportView } from './import/ImportView';
 import { ReportsView } from './reports/ReportsView';
 import { useServices } from './services';
+import { StudioView } from './studio/StudioView';
 import { VALIDATOR_IDLE, ValidatorContext, type ValidatorApi, type ValidatorState } from './validator';
 
-type Tab = 'export' | 'import' | 'features';
+type Tab = 'export' | 'import' | 'features' | 'studio';
 
 const TABS: { id: Tab; label: string; short: string; icon: IconName }[] = [
   { id: 'export', label: 'Compositions', short: 'Comps', icon: 'film' },
   { id: 'import', label: 'Import', short: 'Import', icon: 'download' },
   { id: 'features', label: 'Supported Features', short: 'Features', icon: 'checklist' },
+  { id: 'studio', label: 'Blitframe Studio', short: 'Studio', icon: 'studio' },
 ];
 
 // The tab bar keeps all its tabs at every width: full names, then short ones, then icons with their names as tooltips.
@@ -135,6 +137,9 @@ export function App() {
         <ImportView visible={tab === 'import'} />
         <section className="view" role="tabpanel" id="view-features" aria-labelledby="tab-features" hidden={tab !== 'features'}>
           <FeaturesView properties={properties} />
+        </section>
+        <section className="view" role="tabpanel" id="view-studio" aria-labelledby="tab-studio" hidden={tab !== 'studio'}>
+          <StudioView visible={tab === 'studio'} />
         </section>
       </main>
 

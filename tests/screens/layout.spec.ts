@@ -155,6 +155,8 @@ const SCREENS: Screen[] = [
   },
   { name: 'features', state: 'features' },
   { name: 'features-empty', state: 'blitframe', reach: go('#tab-features') },
+  { name: 'studio', state: 'studio' },
+  { name: 'studio-empty', state: 'empty', reach: go('#tab-studio') },
 ];
 
 const SIZES = [

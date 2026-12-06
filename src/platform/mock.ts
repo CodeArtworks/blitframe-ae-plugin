@@ -180,7 +180,7 @@ export function createMockServices(params: URLSearchParams): Services {
   const comps = many ? manyComps() : COMPS;
   const projects = many ? manyProjects() : PROJECTS;
   const store = memoryStore({
-    tab: ({ import: 'import', recent: 'import', features: 'features' } as Record<string, string>)[state] ?? 'export',
+    tab: ({ import: 'import', recent: 'import', features: 'features', studio: 'studio' } as Record<string, string>)[state] ?? 'export',
     dest: {
       'C:/Work/Summer campaign/Summer campaign.aep#11': 'C:/Work/Summer campaign/Summer Sale 16x9/data.json',
       'C:/Work/Summer campaign/Summer campaign.aep#12': 'D:/Clients/Juno/Vertical/Summer Sale 9x16/data.json',

@@ -286,7 +286,7 @@ test('signed out, Import from Blitframe connects first', async ({ page }) => {
 for (const width of [880, 560, 300]) {
   test(`every tab can be reached at ${width}px`, async ({ page }) => {
     await open(page, 'state=blitframe', { width, height: 560 });
-    for (const id of ['import', 'features', 'export']) {
+    for (const id of ['import', 'features', 'studio', 'export']) {
       await page.locator('#tab-' + id).click();
       await expect(page.locator('#view-' + id)).toBeVisible();
       if (width < 520) await expect(page.locator('#tab-' + id)).toHaveAttribute('title', /.+/);

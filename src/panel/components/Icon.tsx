@@ -22,6 +22,12 @@ const PATHS = {
   refresh: 'M11.6 7A4.6 4.6 0 1 1 10 3.5M11.8 1.6v2.6H9.2',
   sliders: 'M1.5 4h6.5M10.5 4h2M9.2 2.4v3.2M1.5 10h2M6 10h6.5M4.8 8.4v3.2',
   clipboard: 'M5 1.8h4v2H5zM9.5 2.8H11.5v9.7h-9V2.8h2M4.8 8.2l1.6 1.6 3-3.2',
+  studio: 'M1.5 2.5h11v7h-11zM7 9.5v3M4.5 12.5h5M5.8 4.5v3l2.6-1.5z',
+  caret: 'M3.5 5.5 7 9l3.5-3.5',
+  plus: 'M7 2.5v9M2.5 7h9',
+  play: 'M4 2.5v9l7-4.5z',
+  pause: 'M4.5 2.5v9M9.5 2.5v9',
+  trash: 'M2.5 4h9M5.5 4V2.5h3V4M4 4l.6 8h4.8L10 4M6 6.5v3.5M8 6.5v3.5',
 };
 
 export type IconName = keyof typeof PATHS;
