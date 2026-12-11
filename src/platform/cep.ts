@@ -7,7 +7,7 @@ import { chooseSecretStore } from '../core/auth/secretStore';
 import { Connection } from '../core/auth/session';
 import { BlitframeApi } from '../core/blitframe/api';
 import { fetchVersion, importFolder } from '../core/blitframe/fetch';
-import { publish } from '../core/blitframe/publish';
+import { checkComposition, publish } from '../core/blitframe/publish';
 import { processImage } from '../core/exporter/images';
 import { ExporterSession, type ExporterHost } from '../core/exporter/session';
 import { restoreAll } from '../core/expressions/native';
@@ -194,6 +194,7 @@ export async function createCepServices(): Promise<Services> {
       listRenders: async (projectId, signal) => (await api.listRenders(projectId, signal)).items,
       render: (versionId) => api.createRender(versionId, node.crypto.randomUUID()),
       waitRender: (renderId, signal) => api.getRender(renderId, 20, signal),
+      check: (jsonPath, signal) => checkComposition({ node, api }, jsonPath, signal),
       publish: (jsonPath, target, options) => publish({ node, zip, http, api }, jsonPath, target, options),
       fetch: (versionId, target, options) => fetchVersion({ node, zip, api }, versionId, target, options),
       projectUrl: (projectId) => projectUrl(service, projectId),

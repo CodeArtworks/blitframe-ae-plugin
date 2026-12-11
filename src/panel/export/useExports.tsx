@@ -65,6 +65,7 @@ export function useExports(
   const [fontsAsk, setFontsAsk] = useState<FontsAsk | null>(null);
   const fontEdits = useRef(new Map<string, ExporterFont>());
   const items = useRef<RunItem[]>([]);
+  const sentAnyway = useRef(new Set<number>());
   const abort = useRef<AbortController | null>(null);
   const stop = useRef(false);
   const afterSave = useRef<{ target: Target; list: CompositionInfo[]; quiet: boolean; to: Link | null } | null>(null);
@@ -140,7 +141,9 @@ export function useExports(
   };
 
   // A send always adds the next version, whatever was added in Blitframe since: the others stay in the list.
-  const publish = async (index: number, signal: AbortSignal): Promise<void> => {
+  // Once the person chooses Send anyway, later sends of that composition in this run skip Blitframe's check too.
+  const publish = async (index: number, signal: AbortSignal, anyway = false): Promise<void> => {
+    if (anyway) sentAnyway.current.add(index);
     const item = items.current[index];
     const link = destination.current ?? linkFor(item.comp);
     const target: PublishTarget =
@@ -150,6 +153,19 @@ export function useExports(
     update(index, { state: 'running', step: 'Checking your plan', fraction: null, error: null, fix: null });
     const refused = await planRefuses(item.jsonPath, signal);
     if (refused) return update(index, { state: 'failed', error: refused });
+    if (!sentAnyway.current.has(index)) {
+      update(index, { step: 'Checking with Blitframe' });
+      // A check that cannot run lets the upload go ahead; Blitframe checks the version again when it takes it.
+      const check = await services.blitframe.check(item.jsonPath, signal).catch(() => null);
+      if (signal.aborted) return update(index, { state: 'cancelled', error: null });
+      update(index, { check });
+      if (check?.problems.length)
+        return update(index, {
+          state: 'failed',
+          fix: 'check',
+          error: "Blitframe can't render it as it is; the Validator says why. Fix it in After Effects, or send anyway.",
+        });
+    }
     update(index, { step: 'Packing' });
     try {
       const published: Published = await services.blitframe.publish(item.jsonPath, target, {
@@ -230,6 +246,7 @@ export function useExports(
     abort.current = controller;
     stop.current = false;
     fontEdits.current.clear();
+    sentAnyway.current.clear();
     items.current = list.map((comp) => {
       const dest = destinationFor(services, project, comp);
       return {
@@ -241,6 +258,7 @@ export function useExports(
         fraction: null,
         result: null,
         published: null,
+        check: null,
         error: null,
         fix: null,
       };
@@ -374,14 +392,14 @@ export function useExports(
     await services.exporter.cancel();
   };
 
-  const resend = async (index: number) => {
+  const resend = async (index: number, anyway = false) => {
     if (!run || active.current) return;
     active.current = true;
     const controller = new AbortController();
     abort.current = controller;
     setQuietRun(false);
     commit({ finished: false });
-    await publish(index, controller.signal);
+    await publish(index, controller.signal, anyway);
     abort.current = null;
     active.current = false;
     showValidator(run.target);
@@ -444,7 +462,7 @@ export function useExports(
         run={run}
         fontLicense={fontLicense}
         onFontLicense={setFontLicense}
-        onResend={(i) => void resend(i)}
+        onResend={(i, anyway) => void resend(i, anyway)}
         onCancel={() => void cancel()}
         onDone={finish}
         onOpenReport={onOpenReport}

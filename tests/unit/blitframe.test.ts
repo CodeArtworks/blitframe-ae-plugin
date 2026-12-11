@@ -4,7 +4,7 @@ import yazl from 'yazl';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ApiError, BlitframeApi, type TokenSource } from '../../src/core/blitframe/api';
 import { fetchVersion } from '../../src/core/blitframe/fetch';
-import { FontLicenseRequired, publish } from '../../src/core/blitframe/publish';
+import { checkComposition, FontLicenseRequired, publish } from '../../src/core/blitframe/publish';
 import { uploadFile } from '../../src/core/blitframe/transfer';
 import { createHttp, HttpCancelled } from '../../src/core/net/http';
 import { fakeServer, json, node, tempDir, zip, type FakeServer } from './support';
@@ -186,6 +186,10 @@ async function fakeBlitframe(options: { partSize?: number; expireFirstPart?: boo
       res.end(body);
       return;
     }
+    if (p === '/v1/compositions/check' && req.method === 'POST') {
+      json(res, 200, { renderable: false, problems: ['p'], warnings: ['w'], composition: null });
+      return;
+    }
     if (p === '/v1/projects' && req.method === 'GET') {
       json(res, 429, { error: { code: 'rate_limited', message: 'Slow down.' } }, { 'Retry-After': '0' });
       return;
@@ -318,6 +322,20 @@ describe('publish', () => {
     await expect(
       publish({ node, zip, http, api: fake.api() }, exportFolder(true), { kind: 'new', name: 'Sale' }, { fontLicenseAccepted: false }),
     ).rejects.toBeInstanceOf(FontLicenseRequired);
+  });
+});
+
+describe('check', () => {
+  it('sends data.json with the paths of the files beside it, and uploads nothing', async () => {
+    const fake = await fakeBlitframe();
+
+    const check = await checkComposition({ node, api: fake.api() }, exportFolder(true));
+
+    expect(check).toMatchObject({ renderable: false, problems: ['p'], warnings: ['w'] });
+    const sent = fake.server.requests.filter((r) => r.url === '/v1/compositions/check');
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(sent[0].body.toString())).toEqual({ content: '{"nm":"Sale","layers":[]}', files: ['images/img_0.png', 'fonts/Inter.ttf'] });
+    expect(fake.server.requests.some((r) => r.url.startsWith('/v1/uploads') || r.url.startsWith('/storage'))).toBe(false);
   });
 });
 

@@ -183,6 +183,31 @@ test('sends again after a failed send, without exporting again', async ({ page }
   await expect(page.locator('[data-run]')).toHaveCount(0);
 });
 
+test('a composition Blitframe cannot render stops before it is sent, and Send anyway sends it', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&check=problems', { width: 1100, height: 700 });
+  await upload(page, 15);
+  await expect(page.locator('[data-run-item="failed"]')).toContainText('Exported, not sent');
+  await page.locator('[data-validator-toggle]').click();
+  await expect(page.locator('[data-validator]')).toContainText('frame rate');
+  await page.getByRole('button', { name: 'Send anyway' }).click();
+  await expect(page.locator('[data-toast]')).toHaveText('Sent Price tag as version 1');
+});
+
+test('after Send anyway, sending again does not stop at the check', async ({ page }) => {
+  await open(page, 'state=send-fails&tab=blitframe&check=problems');
+  await upload(page, 15);
+  await page.getByRole('button', { name: 'Send anyway' }).click();
+  await expect(page.locator('[data-run-item="failed"]')).toContainText('could not be reached');
+  await page.getByRole('button', { name: 'Send again' }).click();
+  await expect(page.locator('[data-toast]')).toHaveText('Sent Price tag as version 1');
+});
+
+test('a check that cannot reach Blitframe lets the upload go ahead', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&check=offline', { width: 1100, height: 700 });
+  await upload(page, 15);
+  await expect(page.locator('[data-toast]')).toHaveText('Sent Price tag as version 1');
+});
+
 test('signed out, the Blitframe tab asks to sign in, then lists the ads', async ({ page }) => {
   await open(page, 'state=export&tab=blitframe');
   await expect(page.locator('[data-home]')).toHaveCount(0);

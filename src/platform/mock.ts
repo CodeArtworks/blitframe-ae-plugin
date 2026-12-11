@@ -18,7 +18,7 @@ import type { ConnectionApi, Services } from '../panel/services';
 //
 // state: export (default), empty, save-notice, never-saved, export-failed, blitframe, connecting, connect-error, import, recent, fonts; tab=blitframe|export|import opens that tab; linked=1 links 11 to an ad one version behind; agents=ready|none; plan=Free|Trial
 // ad=1 opens Summer Sale 16x9 in the Blitframe tab, ad=2 Spring launch; ads=none|loading|offline empties, holds or fails the ad list; cut=1 gives it a chat that After Effects closed on; turnMs=<n> makes the agent's turn last longer;
-// importFails=1 makes opening a version in After Effects fail.
+// importFails=1 makes opening a version in After Effects fail. check=problems|offline: Blitframe's check before a send finds a problem, or can't be reached.
 // many=1: a big project with long names everywhere, to check how screens cope with a lot of data.
 // theme: dark (default) or light. auto: export, import, browse — presses that button once the screen is up.
 
@@ -607,6 +607,13 @@ export function createMockServices(params: URLSearchParams): Services {
         await sleep(100);
         const plan = params.get('plan') ?? 'Studio';
         return { plan, unlimited: false, limits: { maxProjectBytes: plan === 'Trial' ? 1_000_000 : 2_000_000_000 } };
+      },
+      check: async () => {
+        await sleep(150);
+        if (params.get('check') === 'offline') throw new Error('Blitframe could not be reached.');
+        return params.get('check') === 'problems'
+          ? { renderable: false, problems: ['The frame rate is 240; it must be 1 to 120.'], warnings: [] }
+          : { renderable: true, problems: [], warnings: [] };
       },
       uploadFile: async (path) => {
         await sleep(300);

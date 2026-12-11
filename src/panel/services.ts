@@ -18,6 +18,7 @@ import type { PackageFile } from '../core/files/package';
 import type { History } from '../core/history';
 import type { ProjectCheck, ProjectCheckFailure } from '../core/project/reader';
 import type { FetchProgress } from '../core/blitframe/fetch';
+import type { CompositionCheck } from '../core/blitframe/types';
 import type { PublishProgress, PublishTarget, Published } from '../core/blitframe/publish';
 import type { Page, Project, Render, Usage, Variation, Version } from '../core/blitframe/types';
 import type { KeyValueStore } from '../core/store';
@@ -74,6 +75,7 @@ export interface BlitframeService {
   listVariations(projectId: string, signal?: AbortSignal): Promise<Variation[]>;
   listVersions(projectId: string, variation: string, signal?: AbortSignal): Promise<Version[]>;
   usage(signal?: AbortSignal): Promise<Usage>;
+  check(jsonPath: string, signal?: AbortSignal): Promise<CompositionCheck>;
   publish(
     jsonPath: string,
     target: PublishTarget,

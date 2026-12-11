@@ -3,7 +3,7 @@ import { createZip, hasFontFiles, packageFiles } from '../files/package';
 import { HttpCancelled, type HttpClient } from '../net/http';
 import { ApiError, type BlitframeApi } from './api';
 import { uploadFile } from './transfer';
-import type { Project, Version, ZipImport } from './types';
+import type { CompositionCheck, Project, Version, ZipImport } from './types';
 
 // An exported composition into Blitframe: its package zipped, uploaded, then imported as a new project or as a new version of one.
 
@@ -27,6 +27,18 @@ export class FontLicenseRequired extends Error {
     super('This package has font files. Confirm you may upload them before sending it to Blitframe.');
     this.name = 'FontLicenseRequired';
   }
+}
+
+// Blitframe's checks on data.json and the names of the files beside it, before anything is packed or uploaded.
+export async function checkComposition(
+  deps: { node: Pick<NodeApis, 'fs' | 'path'>; api: BlitframeApi },
+  jsonPath: string,
+  signal?: AbortSignal,
+): Promise<CompositionCheck> {
+  const paths = packageFiles(deps.node, jsonPath)
+    .slice(1)
+    .map((f) => f.rel);
+  return deps.api.checkComposition(await deps.node.fs.promises.readFile(jsonPath, 'utf8'), paths, signal);
 }
 
 export async function publish(

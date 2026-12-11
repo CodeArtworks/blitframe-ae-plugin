@@ -1,5 +1,5 @@
 import { header, type HttpClient, type HttpResponse } from '../net/http';
-import type { Multipart, Page, Project, Render, Upload, Usage, Variation, Version, VersionExport, ZipImport } from './types';
+import type { CompositionCheck, Multipart, Page, Project, Render, Upload, Usage, Variation, Version, VersionExport, ZipImport } from './types';
 
 // Blitframe's REST API with the signed-in person's access token. A 401 refreshes the token once and repeats the request; a 429 waits as
 // the server says, twice at most.
@@ -105,6 +105,10 @@ export class BlitframeApi {
   ): Promise<ImportedPackage> {
     const res = await this.send('POST', '/projects/' + projectId + '/package', request, { idempotencyKey, signal, timeoutMs: 120_000 });
     return res.status === 202 ? { import: parse(res) } : { version: parse(res) };
+  }
+
+  checkComposition(content: string, files: string[], signal?: AbortSignal): Promise<CompositionCheck> {
+    return this.json('POST', '/compositions/check', { content, files }, { signal });
   }
 
   getImport(projectId: string, importId: string, waitSeconds: number, signal?: AbortSignal): Promise<ZipImport> {

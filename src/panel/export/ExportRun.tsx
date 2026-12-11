@@ -1,5 +1,6 @@
 import type { CompositionInfo } from '../../shared/bridge';
 import type { Published } from '../../core/blitframe/publish';
+import type { CompositionCheck } from '../../core/blitframe/types';
 import type { ExportResult } from '../../core/exporter/session';
 import { countBySeverity, type Finding } from '../../core/findings';
 import { totalSize } from '../../core/files/package';
@@ -19,8 +20,9 @@ export interface RunItem {
   fraction: number | null;
   result: ExportResult | null;
   published: Published | null;
+  check: CompositionCheck | null;
   error: string | null;
-  fix: 'fonts' | null;
+  fix: 'fonts' | 'check' | null;
 }
 
 export interface Run {
@@ -31,17 +33,17 @@ export interface Run {
   seconds: number;
 }
 
-// A composition Blitframe has taken shows Blitframe's own verdict on that version, word for word; one that stayed on this computer shows
-// the exporter's checks.
+// Blitframe's own verdict, word for word: on the version it took, else from its check before the send. One that stayed on this computer
+// shows the exporter's checks.
 export function itemFindings(item: RunItem): Finding[] {
-  const version = item.published?.version;
-  const out: Finding[] = version
+  const verdict = item.published?.version ?? item.check;
+  const out: Finding[] = verdict
     ? [
-        ...version.problems.map((message): Finding => ({ severity: 'error', comp: item.comp.name, message })),
-        ...version.warnings.map((message): Finding => ({ severity: 'warning', comp: item.comp.name, message })),
+        ...verdict.problems.map((message): Finding => ({ severity: 'error', comp: item.comp.name, message })),
+        ...verdict.warnings.map((message): Finding => ({ severity: 'warning', comp: item.comp.name, message })),
       ]
     : (item.result?.findings ?? []).map((f) => ({ comp: item.comp.name, ...f }));
-  if (item.error) out.push({ severity: 'error', comp: item.comp.name, message: item.error });
+  if (item.error && item.fix !== 'check') out.push({ severity: 'error', comp: item.comp.name, message: item.error });
   return out;
 }
 
@@ -63,7 +65,7 @@ export function ExportRun({
   run: Run;
   fontLicense: boolean;
   onFontLicense: (on: boolean) => void;
-  onResend: (index: number) => void;
+  onResend: (index: number, anyway?: boolean) => void;
   onCancel: () => void;
   onDone: () => void;
   onOpenReport: (path: string) => void;
@@ -208,6 +210,7 @@ export function ExportRun({
                         </button>
                       </>
                     )}
+                    {item.fix === 'check' && run.finished && signedIn && <button onClick={() => onResend(index, true)}>Send anyway</button>}
                     {!item.fix && run.finished && toBlitframe && item.result?.ok && signedIn && (
                       <button onClick={() => onResend(index)}>Send again</button>
                     )}

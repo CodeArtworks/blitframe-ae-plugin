@@ -38,6 +38,13 @@ export interface Version {
   name: string | null;
 }
 
+// What Blitframe finds in a data.json before it is sent (POST /v1/compositions/check).
+export interface CompositionCheck {
+  renderable: boolean;
+  problems: string[];
+  warnings: string[];
+}
+
 // The workspace's plan and its limits (GET /v1/usage); a null limit is no limit.
 export interface Usage {
   plan: string;
