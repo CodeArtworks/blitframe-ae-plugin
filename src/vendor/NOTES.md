@@ -20,6 +20,7 @@ Changes from 1.0.25:
 | `jsx/helpers/settingsHelper.jsx` | `shouldRenderAudio` keeps reading the composition's audio setting; 1.0.25 always returns false | Audio layers export as mp3 files that go up with the project and can be a render's audio track |
 | `jsx/helpers/materialAssignmentHelper.jsx` | Reads the project file only for a composition with a 3D model layer | 1.0.25 reads the whole saved project on every export in After Effects 2024 and later, with or without 3D models |
 | `jsx/helpers/materialAssignmentHelper.jsx` | Writes a model's `mats` only when every material has opacity, roughness, metallic, emission and emission intensity | After Effects has them from 2027 on; the engine reads all five, so without them it fails on the model |
+| `jsx/projectManager.jsx` | `checkProject` sends an empty project name when the project was never saved | 1.0.25 read `app.project.file.name`, so the first export from an unsaved project failed with "null is not an object" |
 | `jsx/validators/exportValidators.jsx`, `validationManager.jsx`, `jsx/elements/layerElement.jsx` | Warns when a track matte layer has a track matte of its own (`layer.nested_track_matte_unsupported`), hidden layers included | 1.0.25 exports such a layer only as a matte, so its own matte is dropped without a word |
 
 Removed, because nothing in a standard export uses them: `jsx/importers/`, `jsx/escodegen_.jsx` (never loaded),

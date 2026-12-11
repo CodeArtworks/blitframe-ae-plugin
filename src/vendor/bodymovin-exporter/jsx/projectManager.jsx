@@ -58,7 +58,7 @@ $.__bodymovin.bm_projectManager = (function () {
         }
         if(projectId !== storedProjectId){
             projectId = storedProjectId;
-            bm_eventDispatcher.sendEvent('bm:project:id', {id:projectId, name: app.project.file.name});
+            bm_eventDispatcher.sendEvent('bm:project:id', {id:projectId, name: app.project.file ? app.project.file.name : ''});
         } else {
             // This try catch will identify if the project was updated but the stored id is the same.
             // If that's the case, the project is very likely a copy of the original one
@@ -71,7 +71,7 @@ $.__bodymovin.bm_projectManager = (function () {
                 storedProjectId = bm_generalUtils.random(20);
                 bm_XMPHelper.setMetadata('project_id',storedProjectId);
                 projectId = storedProjectId;
-                bm_eventDispatcher.sendEvent('bm:project:id', {id:projectId, name: app.project.file.name});
+                bm_eventDispatcher.sendEvent('bm:project:id', {id:projectId, name: app.project.file ? app.project.file.name : ''});
             }
         }
         
