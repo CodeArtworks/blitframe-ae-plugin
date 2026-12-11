@@ -15,6 +15,10 @@ import { createZip, packageFiles, unzip } from '../core/files/package';
 import { History } from '../core/history';
 import { createHttp } from '../core/net/http';
 import { checkForUpdate } from '../core/update';
+import { detectAgents } from '../core/agent/detect';
+import { startRelay } from '../core/agent/relay';
+import { uploadFile } from '../core/blitframe/transfer';
+import { claudeModels, codexModels, openTerminal, runAgent, type RunHandle } from '../core/agent/run';
 import type { NodeApis, ZipModules } from '../core/node';
 import { readProject } from '../core/project/reader';
 import { localStore } from '../core/store';
@@ -85,14 +89,38 @@ export async function createCepServices(): Promise<Services> {
   const call = createHostCaller(cs);
   if (!(await call<boolean>('loadExporter', root))) throw new Error('The exporter did not load.');
 
+  // One frame at a time: After Effects writes the PNG after saveFrameToPng returns.
+  let framing: Promise<unknown> = Promise.resolve();
+  const saveFrame = async (id: number, time?: number): Promise<string | null> => {
+    const file = node.path.join(node.os.tmpdir(), 'blitframe-preview-' + id + '-' + node.crypto.randomUUID() + '.png');
+    try {
+      if (!(await call<boolean>('previewFrame', id, file.replace(/\\/g, '/'), time))) return null;
+      // After Effects writes the file after the call returns, and holds it open while it does.
+      for (let i = 0; i < 50; i += 1) {
+        const png = await node.fs.promises.readFile(file).catch(() => null);
+        if (png?.length) return 'data:image/png;base64,' + png.toString('base64');
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return null;
+    } finally {
+      setTimeout(() => node.fs.rm(file, { force: true }, () => {}), 1000);
+    }
+  };
+
   const host: HostApi & ExporterHost = {
     compositions: () => call<CompositionList>('compositions'),
     openComposition: (id) => call<boolean>('openComposition', id),
+    previewFrame: (id, time) => {
+      const run = framing.then(() => saveFrame(id, time));
+      framing = run.catch(() => null);
+      return run;
+    },
     selectLayer: (comp, layer) => call<boolean>('selectLayer', comp, layer),
     installedFonts: () => call<InstalledFonts>('installedFonts'),
     exportCheck: (id) => call<ExportCheck>('exportCheck', id),
     saveProject: () => call<boolean>('saveProject'),
     removeImport: (folderId) => call<boolean>('removeImport', folderId),
+    replaceComposition: (oldId, newId, oldFolderId) => call<boolean>('replaceComposition', oldId, newId, oldFolderId),
     importProject: (payload: ImportPayload) => call<ImportResult>('importProject', payload),
     selectedProperties: () => call<SelectedProperty[]>('selectedProperties'),
     exporterRender: (comp) => call<void>('exporterRender', comp),
@@ -148,8 +176,24 @@ export async function createCepServices(): Promise<Services> {
     connection,
     blitframe: {
       listProjects: (query, signal) => api.listProjects({ q: query.q, before: query.before, limit: 50 }, signal),
+      createProject: (name) => api.newProject(name, node.crypto.randomUUID()),
+      getProject: (projectId, signal) => api.getProject(projectId, signal),
+      renameProject: (projectId, name) => api.renameProject(projectId, name),
+      copyProject: (name, fromVersionId) => api.copyProject(name, fromVersionId, node.crypto.randomUUID()),
+      deleteProject: (projectId) => api.deleteProject(projectId),
+      uploadFile: async (path) => {
+        const upload = await uploadFile({ node, http, api }, path, node.path.basename(path));
+        if (upload.status === 'failed') throw new Error(upload.error?.message ?? 'Blitframe refused the file.');
+        return upload.id;
+      },
+      restoreVersion: (projectId, variation, versionId, message) =>
+        api.restoreVersion(projectId, variation, versionId, message, node.crypto.randomUUID()),
       listVariations: async (projectId, signal) => (await api.listVariations(projectId, signal)).items,
       listVersions: async (projectId, variation, signal) => (await api.listVersions(projectId, variation, null, signal)).items,
+      usage: (signal) => api.usage(signal),
+      listRenders: async (projectId, signal) => (await api.listRenders(projectId, signal)).items,
+      render: (versionId) => api.createRender(versionId, node.crypto.randomUUID()),
+      waitRender: (renderId, signal) => api.getRender(renderId, 20, signal),
       publish: (jsonPath, target, options) => publish({ node, zip, http, api }, jsonPath, target, options),
       fetch: (versionId, target, options) => fetchVersion({ node, zip, api }, versionId, target, options),
       projectUrl: (projectId) => projectUrl(service, projectId),
@@ -187,9 +231,13 @@ export async function createCepServices(): Promise<Services> {
     store,
     chooseFolder: (title, start) => dialog(true, title, start),
     chooseFile: (title, start, types) => dialog(false, title, start, types),
+    chooseFiles: (title) => {
+      const result = (window as any).cep.fs.showOpenDialogEx(true, false, title, '', []);
+      return result.err === 0 && result.data ? (result.data as string[]).map((f) => fromDialog(String(f))) : [];
+    },
     chooseSaveFile: (title, folder, name) => {
       const result = (window as any).cep.fs.showSaveDialogEx(title, folder, ['json'], name);
-      return result.err === 0 && result.data ? decodeURIComponent(String(result.data).replace(/^file:\/\//, '')) : null;
+      return result.err === 0 && result.data ? fromDialog(String(result.data)) : null;
     },
     openFolder: (folder) => {
       if (node.os.platform() === 'win32') {
@@ -210,6 +258,42 @@ export async function createCepServices(): Promise<Services> {
     onThemeChange: (fn) => cs.addEventListener('com.adobe.csxs.events.ThemeColorChanged', fn),
     siteUrl: SITE_URL,
     helpUrl: HELP_URL,
+    agents: () => detectAgents(node),
+    agentSignIn: (agent) => agent.command && openTerminal(node, agent.command, agent.login),
+    agentModels: async (agent) => (agent.id === 'codex' && agent.command ? codexModels(node, agent.command) : claudeModels()),
+    runAgent: (request, onEvent) => {
+      let cancelled = false;
+      let inner: RunHandle | null = null;
+      const workspaceOf = () => (connection.current.status === 'signedIn' ? connection.current.identity.workspaceId : null);
+      const workspace = workspaceOf();
+      const done = (async () => {
+        const relay = await startRelay(
+          node,
+          new URL('/mcp', service.apiBase).href,
+          // A turn works in the workspace it started in; after a switch its calls are turned away rather than land in the other one.
+          async () => {
+            if (workspaceOf() !== workspace) throw new Error('The panel switched workspace.');
+            return connection.accessToken();
+          },
+          () => connection.rejected(),
+        );
+        try {
+          if (cancelled) return;
+          inner = runAgent(node, { ...request, mcpUrl: relay.url }, onEvent);
+          await inner.done;
+        } finally {
+          relay.close();
+        }
+      })().catch((err) => onEvent({ kind: 'error', message: err instanceof Error ? err.message : String(err) }));
+      return {
+        done,
+        steer: (text) => inner?.steer?.(text) ?? false,
+        cancel: () => {
+          cancelled = true;
+          inner?.cancel();
+        },
+      };
+    },
     checkUpdate: () => (release ? checkForUpdate(http, store, version) : Promise.resolve(null)),
     devEval: release ? undefined : (script: string) => new Promise<string>((resolve) => cs.evalScript(script, resolve)),
   };
@@ -226,5 +310,15 @@ function readVersion(node: NodeApis, root: string): string {
 
 function dialog(chooseFolder: boolean, title: string, initial?: string, types?: string[]): string | null {
   const result = (window as any).cep.fs.showOpenDialogEx(false, chooseFolder, title, initial ?? '', types ?? []);
-  return result.err === 0 && result.data && result.data.length ? decodeURIComponent(String(result.data[0]).replace(/^file:\/\//, '')) : null;
+  return result.err === 0 && result.data && result.data.length ? fromDialog(String(result.data[0])) : null;
+}
+
+// A dialog may answer with a file URL or a plain path, and a plain path can hold a % of its own, as in "Sale 50%.png".
+function fromDialog(f: string): string {
+  const path = f.replace(/^file:\/\//, '');
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
 }

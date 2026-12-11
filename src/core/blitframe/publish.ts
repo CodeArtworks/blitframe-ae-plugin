@@ -43,7 +43,7 @@ export async function publish(
   const folder = node.fs.mkdtempSync(node.path.join(node.os.tmpdir(), 'blitframe-upload-'));
   const zipPath = node.path.join(folder, 'project.zip');
   try {
-    await createZip(node, deps.zip, files, zipPath);
+    await createZip(node, deps.zip, files, zipPath, [{ rel: 'version.blitframe', text: JSON.stringify({ message: 'Uploaded from After Effects' }) }]);
     if (options.signal?.aborted) throw new HttpCancelled();
 
     const zipSize = node.fs.statSync(zipPath).size;

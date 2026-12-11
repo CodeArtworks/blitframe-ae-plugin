@@ -54,10 +54,14 @@ export async function createZip(
   zip: Pick<ZipModules, 'yazl'>,
   files: PackageFile[],
   zipPath: string,
+  extra: { rel: string; text: string }[] = [],
 ): Promise<{ path: string; size: number }> {
   const archive = new zip.yazl.ZipFile();
   for (const file of files) {
     archive.addFile(file.full, file.rel, { compress: true });
+  }
+  for (const file of extra) {
+    archive.addBuffer(Buffer.from(file.text, 'utf8'), file.rel, { compress: true });
   }
   await new Promise<void>((resolve, reject) => {
     const out = node.fs.createWriteStream(zipPath);

@@ -288,7 +288,7 @@ describe('publish', () => {
         z!.on('end', () => resolve());
       }),
     );
-    expect(entries.sort()).toEqual(['data.json', 'images/img_0.png']);
+    expect(entries.sort()).toEqual(['data.json', 'images/img_0.png', 'version.blitframe']);
   });
 
   it('waits for an import that answered 202', async () => {

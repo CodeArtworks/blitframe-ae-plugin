@@ -46,7 +46,7 @@ reg add HKCU\Software\Adobe\CSXS.12 /v PlayerDebugMode /t REG_SZ /d 1 /f
 | `npm run zxp`            | The signed release package in `dist/zxp`                                                                         |
 
 The stand-in takes `?state=` (`export`, `empty`, `save-notice`, `export-failed`, `blitframe`, `connecting`, `connect-error`,
-`import`, `recent`), `&theme=light`, `&update=<version>` and `&auto=export|import|browse`.
+`import`, `recent`), `&tab=blitframe|export|import`, `&theme=light`, `&update=<version>` and `&auto=export|import|browse`.
 
 The development build has its own id (`com.blitframe.ae.dev`), so it runs beside an installed release. It signs in against the local
 CodeArtworks stack (`http://localhost:5250`, Blitframe on `http://localhost:5235`); the release signs in against production. Remote

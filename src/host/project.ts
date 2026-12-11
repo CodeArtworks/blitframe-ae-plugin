@@ -47,6 +47,7 @@ export function compositions(): CompositionList {
         duration: item.duration,
         layers: item.numLayers,
         folder: item.parentFolder && item.parentFolder !== app.project.rootFolder ? item.parentFolder.name : '',
+        nested: item.usedIn.length > 0,
       });
     }
   }
@@ -65,6 +66,16 @@ export function openComposition(id: number): boolean {
     comp.openInViewer();
   }
   return !!comp;
+}
+
+// A frame as After Effects draws it, at the composition's current time unless a time is given, for the preview and the chat's agent.
+export function previewFrame(id: number, path: string, time?: number): boolean {
+  var comp = findComp(id);
+  if (!comp) {
+    return false;
+  }
+  comp.saveFrameToPng(typeof time === 'number' ? time : comp.time, new File(path));
+  return true;
 }
 
 // An export finding names its composition and the layer's index there, an import note the layer's name; the layer is selected in an
@@ -171,6 +182,85 @@ export function removeImport(folderId: number): boolean {
     }
   }
   return false;
+}
+
+function findFolder(id: number): FolderItem | null {
+  for (var i = 1; i <= app.project.numItems; i += 1) {
+    var item = app.project.item(i);
+    if (item instanceof FolderItem && item.id === id) {
+      return item;
+    }
+  }
+  return null;
+}
+
+function within(item: Item, folder: FolderItem): boolean {
+  for (var f = item.parentFolder; f && f.id !== app.project.rootFolder.id; f = f.parentFolder) {
+    if (f.id === folder.id) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Whether a composition outside the folder uses anything in it other than the composition being replaced.
+function usedOutside(folder: FolderItem, skipId: number): boolean {
+  for (var i = 1; i <= app.project.numItems; i += 1) {
+    var item = app.project.item(i);
+    if (item instanceof CompItem && !within(item, folder)) {
+      for (var j = 1; j <= item.numLayers; j += 1) {
+        var source = (item.layer(j) as AVLayer).source;
+        if (source && source.id !== skipId && within(source, folder)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+// Layers that use the old composition switch to the new one, which takes its place. An old composition that an earlier import made goes
+// with everything that import made; one made in After Effects goes alone and the new one takes its name, so its own precomps stay.
+export function replaceComposition(oldId: number, newId: number, oldFolderId: number | null): boolean {
+  var old = findComp(oldId);
+  var next = findComp(newId);
+  if (!old || !next || oldId === newId) {
+    return false;
+  }
+  app.beginUndoGroup('Replace with the Blitframe version');
+  try {
+    for (var i = 1; i <= app.project.numItems; i += 1) {
+      var item = app.project.item(i);
+      if (item instanceof CompItem && item.id !== oldId) {
+        for (var j = 1; j <= item.numLayers; j += 1) {
+          var layer = item.layer(j) as AVLayer;
+          if (layer.source && layer.source.id === oldId) {
+            layer.replaceSource(next, false);
+          }
+        }
+      }
+    }
+    var oldFolder = oldFolderId !== null ? findFolder(oldFolderId) : null;
+    if (oldFolder && old.parentFolder.id === oldFolder.id && !usedOutside(oldFolder, oldId)) {
+      next.parentFolder.parentFolder = oldFolder.parentFolder;
+      oldFolder.remove();
+    } else {
+      // The import's folder moves with the composition, so the link's folder still holds it at the next replace.
+      var name = old.name;
+      var imported = next.parentFolder;
+      if (imported !== app.project.rootFolder) {
+        imported.parentFolder = old.parentFolder;
+      } else {
+        next.parentFolder = old.parentFolder;
+      }
+      old.remove();
+      next.name = name;
+    }
+    next.openInViewer();
+  } finally {
+    app.endUndoGroup();
+  }
+  return true;
 }
 
 export function hostVersion(): string {

@@ -50,25 +50,6 @@ export function useWide(): boolean {
   return usePanelWidth() >= 600;
 }
 
-// While a screen shows something selected in After Effects, it asks again every second and whenever the panel gets focus.
-export function usePoll(active: boolean, poll: () => void): void {
-  const latest = useRef(poll);
-  useEffect(() => {
-    latest.current = poll;
-  });
-  useEffect(() => {
-    if (!active) return;
-    const run = () => latest.current();
-    run();
-    const timer = setInterval(run, 1000);
-    window.addEventListener('focus', run);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener('focus', run);
-    };
-  }, [active]);
-}
-
 // A menu's open state; it closes on a click outside the element the ref points to, or on Escape.
 export function useMenu<T extends HTMLElement>(): [boolean, (open: boolean) => void, RefObject<T | null>] {
   const [open, setOpen] = useState(false);

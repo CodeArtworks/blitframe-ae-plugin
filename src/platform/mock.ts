@@ -3,8 +3,10 @@ import type { ConnectionState } from '../core/auth/session';
 import type { Identity } from '../core/auth/oidc';
 import type { ExportProgress, ExportResult, FontsQuestion } from '../core/exporter/session';
 import type { Finding } from '../core/findings';
+import { claudeModels } from '../core/agent/run';
 import { History } from '../core/history';
-import type { Project, Variation, Version } from '../core/blitframe/types';
+import type { Project, Render, Variation, Version } from '../core/blitframe/types';
+import { ApiError } from '../core/blitframe/api';
 import type { ProjectCheck } from '../core/project/reader';
 import { memoryStore } from '../core/store';
 import { copyText } from './clipboard';
@@ -14,7 +16,9 @@ import type { ConnectionApi, Services } from '../panel/services';
 // A stand-in for After Effects, the panel's Node and Blitframe, so every screen can be seen and tested in a plain browser
 // (npm run dev, then /panel/index.html?state=<name>). Development builds only.
 //
-// state: export (default), empty, save-notice, never-saved, export-failed, blitframe, connecting, connect-error, import, recent, features, fonts
+// state: export (default), empty, save-notice, never-saved, export-failed, blitframe, connecting, connect-error, import, recent, fonts; tab=blitframe|export|import opens that tab; linked=1 links 11 to an ad one version behind; agents=ready|none; plan=Free|Trial
+// ad=1 opens Summer Sale 16x9 in the Blitframe tab, ad=2 Spring launch; ads=none|loading|offline empties, holds or fails the ad list; cut=1 gives it a chat that After Effects closed on; turnMs=<n> makes the agent's turn last longer;
+// importFails=1 makes opening a version in After Effects fail.
 // many=1: a big project with long names everywhere, to check how screens cope with a lot of data.
 // theme: dark (default) or light. auto: export, import, browse — presses that button once the screen is up.
 
@@ -23,7 +27,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const COMPS: CompositionInfo[] = [
   { id: 11, name: 'Summer Sale 16x9', width: 1920, height: 1080, frameRate: 30, duration: 15, layers: 24, folder: '' },
   { id: 12, name: 'Summer Sale 9x16', width: 1080, height: 1920, frameRate: 30, duration: 15, layers: 22, folder: 'Variants' },
-  { id: 13, name: 'Logo sting', width: 1080, height: 1080, frameRate: 25, duration: 4, layers: 7, folder: 'Precomps' },
+  { id: 13, name: 'Logo sting', width: 1080, height: 1080, frameRate: 25, duration: 4, layers: 7, folder: 'Precomps', nested: true },
   { id: 14, name: 'Lower third', width: 1920, height: 1080, frameRate: 29.97, duration: 8.5, layers: 11, folder: 'Precomps' },
   { id: 15, name: 'Price tag', width: 1080, height: 1080, frameRate: 30, duration: 6, layers: 5, folder: 'Precomps' },
 ];
@@ -72,6 +76,8 @@ const PROJECTS: Project[] = [
     headVersionId: 'v-13',
     renderable: true,
     copiedFromVersionId: null,
+    width: 1920,
+    height: 1080,
   },
   {
     id: 'p-2',
@@ -80,6 +86,8 @@ const PROJECTS: Project[] = [
     headVersionId: 'v-21',
     renderable: true,
     copiedFromVersionId: null,
+    width: 1080,
+    height: 1920,
   },
   {
     id: 'p-3',
@@ -88,6 +96,8 @@ const PROJECTS: Project[] = [
     headVersionId: 'v-31',
     renderable: false,
     copiedFromVersionId: null,
+    width: 1080,
+    height: 1080,
   },
   {
     id: 'p-4',
@@ -105,14 +115,87 @@ function version(id: string, projectId: string, number: number, ageDays: number)
     projectId,
     parentVersionId: null,
     number,
-    message: '',
+    message:
+      (
+        { 14: 'Headline set to Winter Edition', 13: 'Price changed to $149', 12: 'Exported from After Effects', 11: 'Slower intro' } as Record<
+          number,
+          string
+        >
+      )[number] ?? 'Update',
     createdAt: new Date(Date.now() - ageDays * 86400000).toISOString(),
     composition: { width: 1920, height: 1080, frameRate: 30, durationSeconds: 15, frameCount: 450 },
-    renderable: true,
-    problems: [],
+    renderable: number !== 11,
+    problems: number === 11 ? ['Font Gotham Bold is missing'] : [],
     warnings: [],
     name: null,
   };
+}
+
+const hueOf = (n: number) => (200 + n * 70) % 360;
+
+const posterOf = (n: number, w = 480, h = 270) =>
+  'data:image/svg+xml,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="' +
+      w +
+      '" height="' +
+      h +
+      '"><defs><linearGradient id="g" x2="1" y2="1">' +
+      '<stop offset="0" stop-color="hsl(' +
+      hueOf(n) +
+      ' 45% 38%)"/><stop offset="1" stop-color="hsl(' +
+      ((hueOf(n) + 50) % 360) +
+      ' 50% 16%)"/>' +
+      '</linearGradient></defs><rect width="' +
+      w +
+      '" height="' +
+      h +
+      '" fill="url(#g)"/>' +
+      '<text x="36" y="' +
+      (h / 2 + 25) +
+      '" fill="#fff" font-family="sans-serif" font-weight="700" font-size="56">Version ' +
+      n +
+      '</text></svg>',
+  );
+
+// A two-second WebM drawn on a canvas, so the player has something to play.
+const clips = new Map<number, Promise<string | null>>();
+function clipOf(n: number): Promise<string | null> {
+  const known = clips.get(n);
+  if (known) return known;
+  const made = new Promise<string | null>((resolve) => {
+    if (typeof MediaRecorder === 'undefined') return resolve(null);
+    const canvas = document.createElement('canvas');
+    canvas.width = 480;
+    canvas.height = 270;
+    const g = canvas.getContext('2d')!;
+    const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: 'video/webm' });
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = (e) => chunks.push(e.data);
+    recorder.onstop = () => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.readAsDataURL(new Blob(chunks, { type: 'video/webm' }));
+    };
+    const start = performance.now();
+    const draw = () => {
+      const t = Math.min(1, (performance.now() - start) / 2000);
+      const fill = g.createLinearGradient(0, 0, 480, 270);
+      fill.addColorStop(0, 'hsl(' + hueOf(n) + ' 45% 38%)');
+      fill.addColorStop(1, 'hsl(' + ((hueOf(n) + 50) % 360) + ' 50% 16%)');
+      g.fillStyle = fill;
+      g.fillRect(0, 0, 480, 270);
+      g.fillStyle = '#fff';
+      g.font = 'bold 56px sans-serif';
+      g.fillText('Version ' + n, 36 + t * 60, 160);
+      if (t < 1) requestAnimationFrame(draw);
+      else recorder.stop();
+    };
+    recorder.start();
+    draw();
+  });
+  clips.set(n, made);
+  return made;
 }
 
 const CHECK: ProjectCheck = {
@@ -177,10 +260,14 @@ export function createMockServices(params: URLSearchParams): Services {
   const now = Date.now();
   const many = params.get('many') === '1';
   const identity = many ? MANY_IDENTITY : IDENTITY;
-  const comps = many ? manyComps() : COMPS;
-  const projects = many ? manyProjects() : PROJECTS;
+  const comps = [...(many ? manyComps() : COMPS)];
+  const projects = (many ? manyProjects() : PROJECTS).map((p) =>
+    p.renderable
+      ? { ...p, thumbnailUrl: posterOf(Number(p.headVersionId?.slice(2)), 480, Math.round((480 * (p.height ?? 270)) / (p.width ?? 480))) }
+      : { ...p },
+  );
   const store = memoryStore({
-    tab: ({ import: 'import', recent: 'import', features: 'features' } as Record<string, string>)[state] ?? 'export',
+    tab: params.get('tab') ?? ({ import: 'import', recent: 'import' } as Record<string, string>)[state] ?? 'export',
     dest: {
       'C:/Work/Summer campaign/Summer campaign.aep#11': 'C:/Work/Summer campaign/Summer Sale 16x9/data.json',
       'C:/Work/Summer campaign/Summer campaign.aep#12': 'D:/Clients/Juno/Vertical/Summer Sale 9x16/data.json',
@@ -196,6 +283,30 @@ export function createMockServices(params: URLSearchParams): Services {
               { name: 'Spring promo', path: 'C:/Projects/old-campaign/spring', at: now - 9 * 86400000 },
             ]
         : [],
+    links:
+      params.get('linked') === '1'
+        ? {
+            ['C:/Work/Summer campaign/' + (many ? MANY_PROJECT : 'Summer campaign.aep') + '#11']: {
+              projectId: 'p-1',
+              projectName: 'Summer Sale 16x9',
+              variation: 'main',
+              versionId: 'v-12',
+              workspaceId: 'w-1',
+              at: now,
+            },
+          }
+        : {},
+    'blitframe.openAd': params.get('ad')
+      ? params.get('ad') === '2'
+        ? { projectId: 'p-2', name: 'Spring launch', variation: 'main', workspaceId: 'w-1' }
+        : { projectId: 'p-1', name: 'Summer Sale 16x9', variation: 'main', workspaceId: 'w-1' }
+      : null,
+    ...(params.get('cut') === '1'
+      ? {
+          'chats.w-1/p-1/main': [{ id: 'c1', title: 'Make it winter', at: now }],
+          'chat.w-1/p-1/main/c1': { messages: [{ role: 'user', text: 'Make it winter' }], sessions: {}, running: true },
+        }
+      : {}),
     exports: {
       'C:/Work/Summer campaign/Summer campaign.aep#13': {
         path: 'C:/Work/Summer campaign/Logo sting/data.json',
@@ -207,6 +318,27 @@ export function createMockServices(params: URLSearchParams): Services {
   const signedIn =
     params.get('signedIn') === '0' ? false : ['blitframe', 'send-fails', 'import', 'recent'].includes(state) || params.get('signedIn') === '1';
   let sendFailures = state === 'send-fails' ? 1 : 0;
+  const agentMade = new Set<string>();
+  const restoredVersions = new Map<string, Version[]>();
+  const baseVersions = (projectId: string): Version[] => {
+    if (!['p-1', 'p-2', 'p-3'].includes(projectId) && !many) return agentMade.has(projectId) ? [version('v-1', projectId, 1, 0)] : [];
+    if (many) return Array.from({ length: 30 }, (_, i) => version('v-' + (30 - i), projectId, 30 - i, i * 2));
+    const made = agentMade.has(projectId) ? [version('v-14', projectId, 14, 0)] : [];
+    return [...made, version('v-13', projectId, 13, 0.1), version('v-12', projectId, 12, 1), version('v-11', projectId, 11, 6)];
+  };
+  const madeRenders: Render[] = [];
+  const renderOf = (versionId: string, status: Render['status']): Render => ({
+    id: 'r-' + versionId + '-' + madeRenders.length,
+    versionId,
+    format: 'mp4',
+    status,
+    error: null,
+    createdAt: new Date().toISOString(),
+    output: null,
+  });
+  const seededRenders = many
+    ? [30, 29, 28, 26, 25, 23].map((n) => renderOf('v-' + n, 'succeeded'))
+    : [renderOf('v-13', 'succeeded'), renderOf('v-12', 'succeeded')];
   const connection = new MockConnection(
     state === 'connecting'
       ? { status: 'connecting', chooseWorkspace: false }
@@ -220,6 +352,7 @@ export function createMockServices(params: URLSearchParams): Services {
   const progress: ((p: { done: number; total: number; layer: string }) => void)[] = [];
   let exportCancelled = false;
   let projectSaved = false;
+  let activeId: number | null = state === 'empty' ? null : 11;
 
   const exporter = {
     busy: false,
@@ -293,10 +426,22 @@ export function createMockServices(params: URLSearchParams): Services {
       compositions: async () => ({
         project: many ? MANY_PROJECT : 'Summer campaign.aep',
         projectFolder: 'C:/Work/Summer campaign',
-        activeId: state === 'empty' ? null : 11,
+        activeId,
         items: state === 'empty' ? [] : comps,
       }),
-      openComposition: async () => true,
+      openComposition: async (id) => {
+        activeId = id;
+        return true;
+      },
+      previewFrame: async (id) => {
+        const c = comps.find((x) => x.id === id);
+        if (!c) return null;
+        const svg =
+          `<svg xmlns="http://www.w3.org/2000/svg" width="${c.width}" height="${c.height}" viewBox="0 0 ${c.width} ${c.height}">` +
+          `<rect width="100%" height="100%" fill="#12324a"/><text x="6%" y="22%" font-family="sans-serif" font-weight="700" font-size="${c.height / 7}" fill="#fff">${c.name}</text>` +
+          `<rect x="72%" y="18%" width="10%" height="58%" rx="12" fill="#d7263d"/></svg>`;
+        return 'data:image/svg+xml;base64,' + btoa(svg);
+      },
       selectLayer: async () => true,
       installedFonts: async () => ({ known: true, names: ['Inter-Bold', 'Inter-Regular'] }),
       exportCheck: async () => ({
@@ -309,19 +454,33 @@ export function createMockServices(params: URLSearchParams): Services {
         return true;
       },
       removeImport: async () => true,
-      selectedProperties: async () =>
-        state === 'features'
-          ? [
-              { matchName: 'ADBE Gaussian Blur 2', name: 'Gaussian Blur', layer: 'Headline' },
-              { matchName: 'ADBE Drop Shadow', name: 'Drop Shadow', layer: 'Headline' },
-              { matchName: 'ADBE Vector Graphic - G-Fill', name: 'Gradient Fill 1', layer: 'Shape Layer 1' },
-            ]
-          : [],
+      replaceComposition: async (oldId, newId) => {
+        const old = comps.findIndex((c) => c.id === oldId);
+        const next = comps.find((c) => c.id === newId);
+        if (old < 0 || !next) return false;
+        next.name = comps[old].name;
+        comps.splice(old, 1);
+        activeId = newId;
+        return true;
+      },
+      selectedProperties: async () => [],
       importProject: async (): Promise<ImportResult> => {
         for (let done = 4; done <= 32; done += 7) {
           await sleep(state === 'importing' ? 60000 : 120);
           progress.forEach((fn) => fn({ done, total: 32, layer: 'Price tag' }));
         }
+        if (params.get('importFails') === '1')
+          return {
+            ok: false,
+            cancelled: false,
+            compId: null,
+            compName: null,
+            folderId: null,
+            layers: 0,
+            errors: 1,
+            outcome: 'The project could not be read.',
+          };
+        if (!comps.some((c) => c.id === 99)) comps.push({ ...comps[0], id: 99 });
         return {
           ok: true,
           cancelled: false,
@@ -358,8 +517,77 @@ export function createMockServices(params: URLSearchParams): Services {
     blitframe: {
       listProjects: async (query) => {
         await sleep(250);
+        if (params.get('ads') === 'loading') await new Promise(() => undefined);
+        if (params.get('ads') === 'none') return { items: [], next: null };
+        if (params.get('ads') === 'offline') throw new Error('Blitframe could not be reached. Check your connection and try again.');
         const q = (query.q ?? '').toLowerCase();
+        if (query.before)
+          return {
+            items: [
+              { id: 'p-old', name: 'Older ad', createdAt: '2026-01-05T10:00:00Z', headVersionId: null, renderable: null, copiedFromVersionId: null },
+            ],
+            next: null,
+          };
         return { items: projects.filter((p) => !q || p.name.toLowerCase().includes(q)), next: many && !q ? 'more' : null };
+      },
+      createProject: async (name) => {
+        await sleep(300);
+        const p: Project = {
+          id: 'p-' + (projects.length + 1),
+          name,
+          createdAt: new Date().toISOString(),
+          headVersionId: null,
+          renderable: null,
+          copiedFromVersionId: null,
+        };
+        projects.unshift(p);
+        return p;
+      },
+      getProject: async (projectId) => {
+        await sleep(100);
+        return { ...projects.find((x) => x.id === projectId)! };
+      },
+      renameProject: async (projectId, name) => {
+        await sleep(200);
+        const p = projects.find((x) => x.id === projectId)!;
+        p.name = name;
+        return { ...p };
+      },
+      copyProject: async (name, fromVersionId) => {
+        await sleep(300);
+        const p: Project = {
+          id: 'p-' + (projects.length + 1),
+          name,
+          createdAt: new Date().toISOString(),
+          headVersionId: fromVersionId,
+          renderable: true,
+          copiedFromVersionId: fromVersionId,
+        };
+        projects.unshift(p);
+        agentMade.add(p.id);
+        return p;
+      },
+      deleteProject: async (projectId) => {
+        await sleep(300);
+        if (params.get('rendering') === '1')
+          throw new ApiError(409, 'renders_active', "Cancel this project's queued and running renders before deleting it.");
+        projects.splice(
+          projects.findIndex((p) => p.id === projectId),
+          1,
+        );
+      },
+      restoreVersion: async (projectId, _variation, versionId, message) => {
+        await sleep(300);
+        const list = await services.blitframe.listVersions(projectId, 'main');
+        const restored = {
+          ...list.find((v) => v.id === versionId)!,
+          id: 'v-r' + versionId,
+          number: list[0].number + 1,
+          message,
+          createdAt: new Date().toISOString(),
+        };
+        restoredVersions.set(projectId, [restored, ...(restoredVersions.get(projectId) ?? [])]);
+        return restored;
       },
       listVariations: async (projectId): Promise<Variation[]> => {
         await sleep(200);
@@ -373,9 +601,16 @@ export function createMockServices(params: URLSearchParams): Services {
       },
       listVersions: async (projectId) => {
         await sleep(200);
-        if (projectId === 'p-4') return [];
-        if (many) return Array.from({ length: 30 }, (_, i) => version('v-' + (30 - i), projectId, 30 - i, i * 2));
-        return [version('v-13', projectId, 13, 0.1), version('v-12', projectId, 12, 1), version('v-11', projectId, 11, 6)];
+        return [...(restoredVersions.get(projectId) ?? []), ...baseVersions(projectId)];
+      },
+      usage: async () => {
+        await sleep(100);
+        const plan = params.get('plan') ?? 'Studio';
+        return { plan, unlimited: false, limits: { maxProjectBytes: plan === 'Trial' ? 1_000_000 : 2_000_000_000 } };
+      },
+      uploadFile: async (path) => {
+        await sleep(300);
+        return 'upload-' + path.split('/').pop();
       },
       publish: async (_jsonPath, target, options) => {
         options.onProgress?.({ step: 'zipping', fraction: null });
@@ -387,7 +622,17 @@ export function createMockServices(params: URLSearchParams): Services {
         }
         options.onProgress?.({ step: 'importing', fraction: null });
         await sleep(500);
-        const projectId = target.kind === 'new' ? 'p-new' : target.projectId;
+        const projectId = target.kind === 'new' ? 'p-' + (projects.length + 1) : target.projectId;
+        if (target.kind === 'new')
+          projects.unshift({
+            id: projectId,
+            name: target.name,
+            createdAt: new Date().toISOString(),
+            headVersionId: 'v-1',
+            renderable: true,
+            copiedFromVersionId: null,
+          });
+        agentMade.add(projectId);
         return {
           projectId,
           version: {
@@ -407,6 +652,27 @@ export function createMockServices(params: URLSearchParams): Services {
         await sleep(300);
         return target;
       },
+      listRenders: async () => {
+        await sleep(150);
+        return Promise.all(
+          [...madeRenders, ...seededRenders].map(async (r) => {
+            if (r.status !== 'succeeded') return { ...r };
+            const n = Number(r.versionId?.slice(2)) || 1;
+            return { ...r, output: { mp4Url: await clipOf(n), posterUrl: posterOf(n), expiresAt: new Date(Date.now() + 3600000).toISOString() } };
+          }),
+        );
+      },
+      render: async (versionId) => {
+        await sleep(200);
+        const r = renderOf(versionId, 'rendering');
+        madeRenders.unshift(r);
+        setTimeout(() => (r.status = 'succeeded'), 3000);
+        return { ...r };
+      },
+      waitRender: async (renderId) => {
+        await sleep(1000);
+        return { ...(madeRenders.find((r) => r.id === renderId) ?? renderOf('', 'succeeded')) };
+      },
       projectUrl: (projectId) => 'http://localhost:5250/blitframe/projects/' + projectId,
       consoleUrl: 'http://localhost:5250/blitframe',
     },
@@ -417,7 +683,7 @@ export function createMockServices(params: URLSearchParams): Services {
       desktop: 'C:/Users/You/Desktop',
       tmp: 'C:/Temp',
       readProject: (folder) => (many ? manyCheck({ ...CHECK, folder } as typeof CHECK & { ok: true }) : { ...CHECK, folder }),
-      packageFiles: () => [],
+      packageFiles: (jsonPath) => [{ full: jsonPath, rel: 'data.json', size: 2_950_000 }],
       createZip: async (_json, zipPath) => {
         await sleep(300);
         return { path: zipPath, size: 2950000 };
@@ -436,6 +702,7 @@ export function createMockServices(params: URLSearchParams): Services {
     store,
     chooseFolder: () => 'C:/Projects/summer-sale',
     chooseFile: () => 'C:/Projects/summer-sale.zip',
+    chooseFiles: () => ['C:/Projects/brand/logo.png'],
     chooseSaveFile: (_title, folder, name) => folder.replace(/[\\/]+$/, '') + '/' + name,
     openFolder: () => undefined,
     openUrl: (url) => window.open(url, '_blank', 'noopener'),
@@ -444,6 +711,99 @@ export function createMockServices(params: URLSearchParams): Services {
     onThemeChange: () => undefined,
     siteUrl: 'https://codeartworks.com',
     helpUrl: 'https://codeartworks.com/docs/blitframe/after-effects',
+    agentSignIn: () => undefined,
+    agents: async () => {
+      await sleep(150);
+      const ready = params.get('agents') === 'ready';
+      const none = params.get('agents') === 'none';
+      return [
+        {
+          id: 'claude',
+          name: 'Claude',
+          plan: 'uses your Claude plan',
+          found: ready,
+          signedIn: ready,
+          installUrl: 'https://claude.ai/download',
+          command: ready ? 'claude' : null,
+          login: ['auth', 'login'],
+        },
+        {
+          id: 'codex',
+          name: 'ChatGPT',
+          plan: 'uses your ChatGPT plan',
+          found: !none,
+          signedIn: ready,
+          installUrl: 'https://chatgpt.com/download',
+          command: none ? null : 'codex',
+          login: ['login'],
+        },
+        {
+          id: 'gemini',
+          name: 'Gemini',
+          plan: 'uses your Google plan',
+          found: false,
+          signedIn: false,
+          installUrl: 'https://github.com/google-gemini/gemini-cli',
+          command: null,
+          login: [],
+        },
+      ];
+    },
+    agentModels: async (agent) =>
+      agent.id === 'claude' ? claudeModels() : [{ id: '', name: 'Default', note: 'your Codex setting', efforts: ['low', 'medium', 'high', 'xhigh'] }],
+    // A chat turn through Blitframe's MCP tools: read the version, make a new one, answer.
+    runAgent: (request, report) => {
+      let cancelled = false;
+      let ended = false;
+      // Like the real agent: nothing after Stop, and no message taken once the turn is over.
+      const onEvent = (e: Parameters<typeof report>[0]) => {
+        if (!cancelled) report(e);
+      };
+      const projectId = /project (\S+),/.exec(request.instructions)?.[1] ?? 'p-1';
+      const empty = !['p-1', 'p-2', 'p-3'].includes(projectId) && !agentMade.has(projectId);
+      const number = empty ? 1 : 14;
+      const call = async (id: string, name: string, input: Record<string, unknown>, text: string) => {
+        onEvent({ kind: 'tool', id, name, input });
+        await sleep(300);
+        onEvent({ kind: 'toolDone', id, ok: true, text });
+      };
+      let stop = () => {};
+      const stopped = new Promise<void>((r) => (stop = r));
+      const work = (async () => {
+        await sleep(200);
+        onEvent({ kind: 'session', id: 'mock-session' });
+        if (params.get('chat') === 'fails')
+          return onEvent({ kind: 'error', message: "The 'gpt-x' model is not supported when using Codex with a ChatGPT account." });
+        await call('t1', 'blitframe_inspect_layers', {}, '3 layers');
+        if (cancelled) return;
+        await sleep(Number(params.get('turnMs') ?? 0));
+        if (cancelled) return;
+        agentMade.add(projectId);
+        await call(
+          't2',
+          'blitframe_edit_project',
+          { message: 'Headline set to Winter Edition' },
+          JSON.stringify({ id: 'v-' + number, number, message: 'Headline set to Winter Edition' }),
+        );
+        onEvent({ kind: 'text', text: 'Done. **Version ' + number + '** has:\n\n- the headline **WINTER EDITION**\n- a red can (`#D7263D`)' });
+      })();
+      const done = Promise.race([work, stopped]).finally(() => (ended = true));
+      return {
+        done,
+        cancel: () => {
+          cancelled = true;
+          stop();
+        },
+        steer:
+          request.agent === 'claude'
+            ? (text: string) => {
+                if (ended) return false;
+                onEvent({ kind: 'text', text: 'Noted: ' + text });
+                return true;
+              }
+            : undefined,
+      };
+    },
     checkUpdate: async () =>
       params.get('update') ? { version: params.get('update')!, page: 'https://codeartworks.com/docs/blitframe/after-effects' } : null,
   };

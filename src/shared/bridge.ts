@@ -10,6 +10,8 @@ export interface CompositionInfo {
   duration: number;
   layers: number;
   folder: string;
+  // A layer in another composition, so a part of an ad rather than an ad.
+  nested?: boolean;
 }
 
 export interface CompositionList {

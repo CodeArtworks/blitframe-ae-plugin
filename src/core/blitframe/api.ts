@@ -1,5 +1,5 @@
 import { header, type HttpClient, type HttpResponse } from '../net/http';
-import type { Multipart, Page, Project, Upload, Variation, Version, VersionExport, ZipImport } from './types';
+import type { Multipart, Page, Project, Render, Upload, Usage, Variation, Version, VersionExport, ZipImport } from './types';
 
 // Blitframe's REST API with the signed-in person's access token. A 401 refreshes the token once and repeats the request; a 429 waits as
 // the server says, twice at most.
@@ -61,12 +61,36 @@ export class BlitframeApi {
     return res.status === 202 ? { import: parse(res) } : { project: parse(res) };
   }
 
+  newProject(name: string, idempotencyKey: string): Promise<Project> {
+    return this.json('POST', '/projects', { name }, { idempotencyKey });
+  }
+
+  renameProject(projectId: string, name: string): Promise<Project> {
+    return this.json('PATCH', '/projects/' + projectId, { name }, {});
+  }
+
+  copyProject(name: string, fromVersionId: string, idempotencyKey: string): Promise<Project> {
+    return this.json('POST', '/projects', { name, fromVersionId }, { idempotencyKey });
+  }
+
+  deleteProject(projectId: string): Promise<void> {
+    return this.json('DELETE', '/projects/' + projectId, undefined, {});
+  }
+
+  restoreVersion(projectId: string, variation: string, versionId: string, message: string, idempotencyKey: string): Promise<Version> {
+    return this.json('POST', '/projects/' + projectId + '/versions', { variation, restoreFromVersionId: versionId, message }, { idempotencyKey });
+  }
+
   listVariations(projectId: string, signal?: AbortSignal): Promise<Page<Variation>> {
     return this.json('GET', '/projects/' + projectId + '/variations' + queryString({ limit: 100 }), undefined, { signal });
   }
 
   listVersions(projectId: string, variation: string, before?: string | null, signal?: AbortSignal): Promise<Page<Version>> {
     return this.json('GET', '/projects/' + projectId + '/versions' + queryString({ variation, before, limit: 50 }), undefined, { signal });
+  }
+
+  usage(signal?: AbortSignal): Promise<Usage> {
+    return this.json('GET', '/usage', undefined, { signal });
   }
 
   getVersion(versionId: string, signal?: AbortSignal): Promise<Version> {
@@ -109,6 +133,18 @@ export class BlitframeApi {
 
   getExport(versionId: string, exportId: string, waitSeconds: number, signal?: AbortSignal): Promise<VersionExport> {
     return this.json('GET', '/versions/' + versionId + '/export/' + exportId, undefined, { wait: waitSeconds, signal });
+  }
+
+  listRenders(projectId: string, signal?: AbortSignal): Promise<Page<Render>> {
+    return this.json('GET', '/renders' + queryString({ projectId, limit: 100 }), undefined, { signal });
+  }
+
+  createRender(versionId: string, idempotencyKey: string, signal?: AbortSignal): Promise<Render> {
+    return this.json('POST', '/renders', { versionId, format: 'mp4' }, { idempotencyKey, signal });
+  }
+
+  getRender(renderId: string, waitSeconds: number, signal?: AbortSignal): Promise<Render> {
+    return this.json('GET', '/renders/' + renderId, undefined, { wait: waitSeconds, signal });
   }
 
   private async json<T>(method: string, path: string, body: unknown, options: SendOptions): Promise<T> {

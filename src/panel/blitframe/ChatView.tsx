@@ -1,0 +1,615 @@
+import { useEffect, useRef, useState } from 'react';
+import type { AgentId, AgentInfo } from '../../core/agent/detect';
+import type { AgentModel } from '../../core/agent/run';
+import { Icon } from '../components/Icon';
+import { useMenu } from '../hooks';
+import { useServices } from '../services';
+import { Markdown } from './markdown';
+import { useChats, type AdRef, type Chats, type Step, type TurnRequest } from './chats';
+
+interface Choice {
+  agent: AgentId | null;
+  picks: Partial<Record<AgentId, { model: string; effort: string }>>;
+}
+
+// The agent picked last in this run of After Effects; a new run starts on the first ready one, Claude when it is there.
+const thisRun: { agent: AgentId | null } = { agent: null };
+const rememberAgent = (agent: AgentId | null) => {
+  thisRun.agent = agent;
+};
+
+const PLAN: Record<AgentId, string> = { claude: 'Claude', codex: 'ChatGPT', gemini: 'Google' };
+
+const STEP_NAMES: Record<string, string> = {
+  get_project: 'Read the ad',
+  inspect_layers: 'Read its layers',
+  get_version: 'Read a version',
+  list_versions: 'Read its versions',
+  list_project_files: 'Read its files',
+  read_file: 'Read a file',
+  edit_project: 'Made a new version',
+  render: 'Started a render',
+  get_render: 'Checked the render',
+  create_render_link: 'Made a render link',
+  list_fonts: 'Looked up fonts',
+  get_usage: 'Checked the plan',
+  read_docs: 'Read the docs',
+  read_data_json_reference: 'Read the format reference',
+};
+
+function instructions(ad: AdRef, empty: boolean, inAfterEffects: number | null): string {
+  return [
+    'You work on ads in Blitframe through the blitframe MCP tools, as the person signed in to Blitframe for After Effects.',
+    'This chat is about the ad "' +
+      ad.name +
+      '": project ' +
+      ad.projectId +
+      ', variation ' +
+      ad.variation +
+      '.' +
+      (empty
+        ? ' It has no versions yet: write its first data.json from what the user asks for, and add it with edit_project.'
+        : inAfterEffects
+          ? ' Version ' + inAfterEffects + ' of it is open in After Effects.'
+          : ''),
+    'Change the ad only by making new versions of it in Blitframe, and never touch another project. Render only when the user asks.',
+    'To change more than text, images or video, never write data.json out in a tool call: download it (get_file_url, then curl), edit the local copy with small edits or a script, upload it (create_upload, then curl PUT to the URL it gives) and pass that upload to edit_project. Read and write it as UTF-8.',
+    'After you make a version, say its number: the panel renders it and the user opens it in After Effects from there. Answer in a few short sentences.',
+    'When you render, give the user the download link, and a render link if they asked to share it.',
+  ].join('\n');
+}
+
+interface Attached {
+  path: string;
+  upload: string | null;
+  failed: boolean;
+  noPreview?: boolean;
+}
+
+const nameOf = (path: string) => path.split(/[\\/]/).pop() ?? path;
+const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
+
+// An upload serves one edit, within an hour; the agent can also look at the file itself where it is on this computer.
+function attachedText(files: Attached[]): string {
+  if (!files.length) return '';
+  return (
+    '\n\nAttached files. To put one in the ad, add it with edit_project as files {path, uploadId}, the path with the same extension; ' +
+    'each upload serves one edit within an hour. You can read each where it is on this computer.\n' +
+    files.map((f) => '- ' + nameOf(f.path) + ': ' + (f.upload ? 'uploadId ' + f.upload : 'not uploaded') + ', ' + f.path).join('\n')
+  );
+}
+
+// The time now, every second while on.
+function useNow(on: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [on]);
+  return now;
+}
+
+const elapsed = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+};
+
+// A failed read is the agent finding its way and costs nothing; a failed change means the person did not get what they asked for.
+const changes = (s: Step) => /(?:^|__|blitframe_)(?:edit_project|render|create_render_link)$/.test(s.name);
+
+function stepText(s: Step): string {
+  if (s.name === 'command') return 'Ran a command';
+  const name = s.name.replace(/^blitframe_/, '');
+  return STEP_NAMES[name] ?? cap(name.replace(/_/g, ' '));
+}
+
+// The chats with the agent on this computer about one ad. An ad has several; each keeps the agent's own conversation, so a later
+// message continues where the last one stopped, and two can run at once since each change is a version of its own.
+export function ChatView({
+  chats,
+  adKey,
+  ad,
+  empty,
+  agents,
+  folder,
+  disabled,
+  hereId,
+  hereNumber,
+  replaceName,
+  before,
+  onFirstMessage,
+  onOpenVersion,
+}: {
+  chats: Chats;
+  adKey: string;
+  ad: AdRef;
+  empty: boolean;
+  agents: AgentInfo[];
+  folder: string | null;
+  disabled: boolean;
+  hereId: string | null;
+  hereNumber: number | null;
+  replaceName: string | null;
+  before: () => Promise<number>;
+  onFirstMessage: (text: string) => void;
+  onOpenVersion: (versionId: string, replace: boolean) => void;
+}) {
+  const services = useServices();
+  const { store } = services;
+  useChats(chats);
+  const ready = agents.filter((a) => a.found && a.signedIn && a.command && a.id !== 'gemini');
+  const [choice, setChoiceState] = useState<Choice>(() => ({
+    ...store.get<Choice>('agent.choice', { agent: null, picks: {} }),
+    agent: thisRun.agent,
+  }));
+  const agent = ready.find((a) => a.id === choice.agent) ?? ready[0] ?? null;
+  const [models, setModels] = useState<Partial<Record<AgentId, AgentModel[]>>>({});
+  const entries = chats.list(adKey);
+  // One chat per ad; an ad that had several before keeps showing the one used last.
+  const [chatId] = useState(() => {
+    const last = store.get<string | null>('chat.last.' + adKey, null);
+    return (
+      entries.find((e) => chats.running(adKey + '/' + e.id))?.id ?? entries.find((e) => e.id === last)?.id ?? entries[0]?.id ?? String(Date.now())
+    );
+  });
+  const key = adKey + '/' + chatId;
+  const current = chats.get(key);
+  const running = chats.running(key);
+  const cut = chats.cutOff(key);
+  const [draft, setDraft] = useState('');
+  const [files, setFiles] = useState<Attached[]>([]);
+  const queued = chats.queued(key);
+  const now = useNow(running);
+  const [dropping, setDropping] = useState(false);
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const [pickerOpen, setPickerOpen, pickerRoot] = useMenu<HTMLDivElement>();
+  const list = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+
+  const setChoice = (next: Choice) => {
+    rememberAgent(next.agent);
+    setChoiceState(next);
+    store.set('agent.choice', next);
+  };
+
+  useEffect(() => {
+    if (!agent || models[agent.id]) return;
+    let gone = false;
+    services
+      .agentModels(agent)
+      .then((found) => !gone && setModels((m) => ({ ...m, [agent.id]: found })))
+      .catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [agent, models, services]);
+
+  useEffect(() => {
+    list.current?.scrollTo({ top: list.current.scrollHeight });
+  }, [current.messages, running]);
+
+  useEffect(() => {
+    if (!running) return;
+    // Capture phase, so an open dialog or menu is still there to claim the Escape for itself.
+    const onKey = (e: KeyboardEvent) => {
+      // The view stays mounted under the other tabs, where Escape means something else.
+      if (e.key !== 'Escape' || !list.current?.offsetParent || document.querySelector('.dialog-backdrop, .menu')) return;
+      const t = e.target as HTMLElement;
+      if (t.matches('input, textarea, select') && !t.matches('[data-chat-input]')) return;
+      chats.stop(key);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [running, chats, key]);
+
+  const agentModels = agent ? (models[agent.id] ?? []) : [];
+  const pick = agent ? (choice.picks[agent.id] ?? { model: '', effort: '' }) : { model: '', effort: '' };
+  const model = agentModels.find((m) => m.id === pick.model) ?? agentModels[0];
+  const efforts = model?.efforts ?? [];
+  const label = agent ? [agent.name, model?.name].filter(Boolean).join(' · ') : '';
+  const canSend = !!agent?.command && !disabled && !files.some((f) => f.upload === null && !f.failed);
+  const latest = useRef('');
+  useEffect(() => {
+    latest.current = instructions(ad, empty, hereNumber);
+  });
+
+  // While the agent works, a message waits in line and goes when the turn ends, or sooner with Send now.
+  const submit = (typed: string, attached: Attached[]) => {
+    const text = typed.trim();
+    if (!text || !canSend || !agent?.command) return false;
+    const shown = { text, files: attached.map((f) => nameOf(f.path)) };
+    const request: TurnRequest = {
+      command: agent.command,
+      agent: agent.id,
+      prompt: text + attachedText(attached),
+      instructions: instructions(ad, empty, hereNumber),
+      session: current.sessions[agent.id] ?? null,
+      model: model?.id ?? '',
+      effort: efforts.includes(pick.effort) ? pick.effort : '',
+      folder: folder ?? services.files.desktop,
+    };
+    store.set('chat.last.' + adKey, chatId);
+    if (running) chats.enqueue(key, ad, { shown, request }, before, () => latest.current);
+    else {
+      if (!entries.length) onFirstMessage(text);
+      void chats.send(key, ad, request, before, shown);
+    }
+    return true;
+  };
+  const send = (typed: string) => {
+    if (!submit(typed, files)) return;
+    setDraft('');
+    setFiles([]);
+    if (input.current) input.current.style.height = '';
+  };
+
+  const addFiles = (paths: string[]) => {
+    const added = paths.filter((p) => p && !files.some((f) => f.path === p));
+    setFiles((f) => [...f, ...added.map((path) => ({ path, upload: null, failed: false }))]);
+    for (const path of added)
+      services.blitframe.uploadFile(path).then(
+        (upload) => setFiles((f) => f.map((x) => (x.path === path ? { ...x, upload } : x))),
+        () => setFiles((f) => f.map((x) => (x.path === path ? { ...x, failed: true } : x))),
+      );
+  };
+  const lastUser = [...current.messages].reverse().find((m) => m.role === 'user');
+  const last = current.messages[current.messages.length - 1];
+  // One spinner at a time: the step's own while it runs, else the working line's.
+  const stepRunning = last?.role === 'steps' && last.steps.some((st) => st.state === 'running');
+
+  return (
+    <div
+      className={'chat' + (dropping ? ' dropping' : '')}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (canSend) setDropping(true);
+      }}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDropping(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDropping(false);
+        if (canSend) addFiles([...e.dataTransfer.files].map((f) => (f as File & { path?: string }).path ?? ''));
+      }}
+      data-chat
+    >
+      <div className="chat-list" ref={list}>
+        {current.messages.length === 0 && (
+          <div className="chat-start" data-chat-start>
+            <h2>{empty ? 'What should ' + ad.name + ' be?' : 'What should change in ' + ad.name + '?'}</h2>
+            <p>
+              {empty
+                ? agent?.name + ' writes the first version in Blitframe from what you describe. Say the format, the length and what it shows.'
+                : agent?.name + ' edits the ad in Blitframe and adds a version to the list. Open it in After Effects when you like it.'}
+            </p>
+          </div>
+        )}
+        {current.messages.map((m, i) => {
+          if (m.role === 'user')
+            return (
+              <div className="chat-msg user" key={i} data-chat-msg="user">
+                {m.text}
+                {!!m.files?.length && (
+                  <span className="chat-msg-files">
+                    {m.files.map((f, n) => (
+                      <span className="pill" key={n}>
+                        <Icon name="file" />
+                        <span className="ellipsis">{f}</span>
+                      </span>
+                    ))}
+                  </span>
+                )}
+              </div>
+            );
+          if (m.role === 'error')
+            return (
+              <div className="chat-msg error" key={i} data-chat-msg="error">
+                {m.text}
+                {!running && i === current.messages.length - 1 && lastUser?.role === 'user' && (
+                  <>
+                    {' '}
+                    <button className="link" disabled={!canSend} onClick={() => submit(lastUser.text, [])} data-chat-retry>
+                      Try again
+                    </button>
+                  </>
+                )}
+              </div>
+            );
+          if (m.role === 'agent')
+            return (
+              <div className="chat-msg agent" key={i} data-chat-msg="agent">
+                <Markdown text={m.text} onLink={(url) => services.openUrl(url)} />
+              </div>
+            );
+          if (m.role === 'version')
+            return (
+              <div className="chat-version" key={i} data-chat-version={m.version.number}>
+                <div className="chat-version-text">
+                  <strong>Version {m.version.number}</strong>
+                  <span className="muted ellipsis" title={m.version.message}>
+                    {m.version.message}
+                  </span>
+                </div>
+                <div className="chat-version-actions">
+                  {m.version.id === hereId ? (
+                    <span className="here">In After Effects</span>
+                  ) : (
+                    <>
+                      {replaceName && (
+                        <button
+                          className="outline"
+                          disabled={disabled}
+                          onClick={() => onOpenVersion(m.version.id, true)}
+                          title={'Replace ' + replaceName + ' in After Effects with version ' + m.version.number}
+                          data-chat-replace-version
+                        >
+                          <span className="ellipsis">Replace {replaceName}</span>
+                        </button>
+                      )}
+                      <button
+                        className="outline"
+                        disabled={disabled}
+                        onClick={() => onOpenVersion(m.version.id, false)}
+                        title="Open it as a new composition in After Effects"
+                        data-chat-open-version
+                      >
+                        {replaceName ? 'Open as new' : 'Open in After Effects'}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          const live = !!running && i === current.messages.length - 1;
+          const failed = m.steps.some((s) => s.state === 'failed' && changes(s));
+          if (!live && !open.has(i))
+            return (
+              <button className="chat-steps-line" key={i} onClick={() => setOpen(new Set(open).add(i))} data-chat-steps="folded">
+                <Icon name={failed ? 'warn' : 'ok'} />
+                <span className="ellipsis" title={stepText(m.steps[m.steps.length - 1])}>
+                  {m.steps.length === 1 ? '1 step' : m.steps.length + ' steps'} · {stepText(m.steps[m.steps.length - 1])}
+                </span>
+                <Icon name="chevronRight" />
+              </button>
+            );
+          return (
+            <div className="chat-steps" key={i} data-chat-steps="open">
+              {m.steps.map((s) => (
+                <div className={'chat-step ' + s.state + (s.state === 'failed' && !changes(s) ? ' harmless' : '')} key={s.id} data-step={s.name}>
+                  <Icon
+                    name={s.state === 'running' ? 'spinner' : s.state === 'done' ? 'ok' : 'warn'}
+                    className={s.state === 'running' ? 'spin' : undefined}
+                  />
+                  <span className="ellipsis">{stepText(s)}</span>
+                  {s.state === 'failed' && s.detail && (
+                    <span className="muted ellipsis" title={s.detail}>
+                      {s.detail.split('\n')[0]}
+                    </span>
+                  )}
+                </div>
+              ))}
+              {!live && (
+                <button
+                  className="link chat-fold"
+                  onClick={() => {
+                    const next = new Set(open);
+                    next.delete(i);
+                    setOpen(next);
+                  }}
+                >
+                  Hide steps
+                </button>
+              )}
+            </div>
+          );
+        })}
+        {cut && (
+          <div className="chat-msg error" data-chat-cut>
+            After Effects closed while {agent?.name ?? 'the agent'} was working, so it stopped.{' '}
+            <button className="link" disabled={!canSend} onClick={() => submit('Continue', [])} data-chat-continue>
+              Continue
+            </button>
+          </div>
+        )}
+        {running && (
+          <div className="chat-step running" data-chat-working>
+            {!stepRunning && <Icon name="spinner" className="spin" />}
+            <span>{agent?.name} is working…</span>
+            {current.startedAt && <span className="muted">{elapsed(now - current.startedAt)}</span>}
+          </div>
+        )}
+      </div>
+
+      <div className="chat-composer">
+        {queued.length > 0 && (
+          <div className="chat-queue" data-chat-queue>
+            {queued.map((q) => (
+              <div className="chat-queued" key={q.id} data-chat-queued>
+                <button
+                  className="quiet ellipsis"
+                  title="Edit this message"
+                  onClick={() => {
+                    chats.unqueue(key, q.id);
+                    setDraft(q.shown.text);
+                    input.current?.focus();
+                  }}
+                >
+                  {q.shown.text}
+                </button>
+                <button className="link" onClick={() => chats.sendNow(key, q.id)} data-chat-send-now>
+                  Send now
+                </button>
+                <button className="icon" aria-label="Remove this message" onClick={() => chats.unqueue(key, q.id)}>
+                  <Icon name="close" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="chat-box">
+          {files.length > 0 && (
+            <div className="chat-files">
+              {files.map((f) => (
+                <span
+                  className={'pill chat-file' + (f.failed ? ' failed' : '')}
+                  key={f.path}
+                  title={f.failed ? "Couldn't upload " + f.path : f.path}
+                  data-chat-file
+                >
+                  {IMAGE.test(f.path) && !f.failed && !f.noPreview ? (
+                    <img
+                      className="chat-file-thumb"
+                      src={'file:///' + f.path.replace(/\\/g, '/')}
+                      alt=""
+                      onError={() => setFiles((all) => all.map((x) => (x.path === f.path ? { ...x, noPreview: true } : x)))}
+                    />
+                  ) : (
+                    <Icon name={f.failed ? 'warn' : 'file'} />
+                  )}
+                  <span className="ellipsis">{nameOf(f.path)}</span>
+                  {f.upload === null && !f.failed && <Icon name="spinner" className="spin" />}
+                  <button className="icon" aria-label={'Remove ' + nameOf(f.path)} onClick={() => setFiles(files.filter((x) => x !== f))}>
+                    <Icon name="close" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          <textarea
+            ref={input}
+            rows={1}
+            autoFocus
+            placeholder={empty ? 'Describe the ad' : 'Ask for a change to ' + ad.name}
+            value={draft}
+            disabled={disabled}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              // CEP's Chromium has no field-sizing, so the box grows with its text here.
+              e.target.style.height = '';
+              e.target.style.height = Math.min(e.target.scrollHeight, 140) + 'px';
+              e.target.style.overflowY = e.target.scrollHeight > 140 ? 'auto' : 'hidden';
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                send(draft);
+              }
+              if (e.key === 'ArrowUp' && !draft && lastUser?.role === 'user') {
+                e.preventDefault();
+                setDraft(lastUser.text);
+              }
+            }}
+            aria-label="Message"
+            data-chat-input
+          />
+          <div className="chat-tools">
+            <button
+              className="icon"
+              disabled={disabled}
+              onClick={() => {
+                addFiles(services.chooseFiles('Add files for the agent to use in the ad'));
+              }}
+              aria-label="Add files"
+              title="Add files, such as a logo or a picture, for the agent to use in the ad"
+              data-chat-add
+            >
+              <Icon name="plus" />
+            </button>
+            <div className="menu-anchor chat-agent" ref={pickerRoot}>
+              <button className="quiet" aria-expanded={pickerOpen} onClick={() => setPickerOpen(!pickerOpen)} title={label} data-chat-agent>
+                <span className={'agent-dot ' + (agent?.id ?? '')} />
+                <span className="ellipsis">{label}</span>
+                <Icon name="chevronDown" />
+              </button>
+              {pickerOpen && agent && (
+                <div className="menu up chat-picker" role="dialog" aria-label="Agent" data-chat-picker>
+                  <p className="colhead">Agent</p>
+                  <div className="picker-agents">
+                    {agents
+                      .filter((a) => a.id !== 'gemini')
+                      .map((a) => {
+                        const usable = ready.includes(a);
+                        return (
+                          <button
+                            key={a.id}
+                            className={a.id === agent.id ? 'picked' : undefined}
+                            onClick={() =>
+                              usable
+                                ? setChoice({ ...choice, agent: a.id })
+                                : a.found && a.command
+                                  ? services.agentSignIn(a)
+                                  : services.openUrl(a.installUrl)
+                            }
+                            data-pick-agent={a.id}
+                          >
+                            <strong>{a.name}</strong>
+                            <span className={usable ? 'muted' : 'accent'}>
+                              {usable ? 'Your ' + PLAN[a.id] + ' plan' : a.found && a.command ? 'Sign in' : 'Install'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                  </div>
+                  <p className="colhead">Model</p>
+                  <div className="picker-models">
+                    {agentModels.map((m) => (
+                      <button
+                        key={m.id || 'default'}
+                        className={m.id === (model?.id ?? '') ? 'picked' : undefined}
+                        onClick={() =>
+                          setChoice({
+                            ...choice,
+                            picks: { ...choice.picks, [agent.id]: { model: m.id, effort: m.efforts.includes(pick.effort) ? pick.effort : '' } },
+                          })
+                        }
+                        data-pick-model={m.id || 'default'}
+                      >
+                        <span className="ellipsis">{m.name}</span>
+                        <span className="muted ellipsis" title={m.note}>
+                          {m.note}
+                        </span>
+                        {m.id === (model?.id ?? '') && <Icon name="ok" />}
+                      </button>
+                    ))}
+                    {!agentModels.length && <p className="faint">Loading…</p>}
+                  </div>
+                  {efforts.length > 0 && (
+                    <>
+                      <p className="colhead">Effort</p>
+                      <div className="picker-efforts" role="radiogroup" aria-label="Effort">
+                        {['', ...efforts].map((e) => (
+                          <button
+                            key={e || 'default'}
+                            role="radio"
+                            aria-checked={pick.effort === e}
+                            className={pick.effort === e ? 'on' : undefined}
+                            onClick={() => setChoice({ ...choice, picks: { ...choice.picks, [agent.id]: { model: pick.model, effort: e } } })}
+                            data-pick-effort={e || 'default'}
+                          >
+                            {e ? cap(e) : 'Auto'}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+            <span className="spacer" />
+            {running && !draft.trim() ? (
+              <button className="chat-send stop" onClick={() => chats.stop(key)} aria-label="Stop" title="Stop (Esc)" data-chat-stop>
+                <Icon name="stop" />
+              </button>
+            ) : (
+              <button className="chat-send" disabled={!draft.trim() || !canSend} onClick={() => send(draft)} aria-label="Send" data-chat-send>
+                <Icon name="arrowUp" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

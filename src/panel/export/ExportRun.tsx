@@ -20,7 +20,7 @@ export interface RunItem {
   result: ExportResult | null;
   published: Published | null;
   error: string | null;
-  fix: 'fonts' | 'head' | null;
+  fix: 'fonts' | null;
 }
 
 export interface Run {
@@ -31,10 +31,16 @@ export interface Run {
   seconds: number;
 }
 
+// A composition Blitframe has taken shows Blitframe's own verdict on that version, word for word; one that stayed on this computer shows
+// the exporter's checks.
 export function itemFindings(item: RunItem): Finding[] {
-  const out: Finding[] = (item.result?.findings ?? []).map((f) => ({ comp: item.comp.name, ...f }));
-  for (const message of item.published?.version.problems ?? []) out.push({ severity: 'error', comp: item.comp.name, message });
-  for (const message of item.published?.version.warnings ?? []) out.push({ severity: 'warning', comp: item.comp.name, message });
+  const version = item.published?.version;
+  const out: Finding[] = version
+    ? [
+        ...version.problems.map((message): Finding => ({ severity: 'error', comp: item.comp.name, message })),
+        ...version.warnings.map((message): Finding => ({ severity: 'warning', comp: item.comp.name, message })),
+      ]
+    : (item.result?.findings ?? []).map((f) => ({ comp: item.comp.name, ...f }));
   if (item.error) out.push({ severity: 'error', comp: item.comp.name, message: item.error });
   return out;
 }
@@ -57,7 +63,7 @@ export function ExportRun({
   run: Run;
   fontLicense: boolean;
   onFontLicense: (on: boolean) => void;
-  onResend: (index: number, how: 'again' | 'overwrite' | 'new') => void;
+  onResend: (index: number) => void;
   onCancel: () => void;
   onDone: () => void;
   onOpenReport: (path: string) => void;
@@ -197,19 +203,13 @@ export function ExportRun({
                           <input type="checkbox" checked={fontLicense} onChange={(e) => onFontLicense(e.target.checked)} /> I may upload these fonts
                           to Blitframe
                         </label>
-                        <button disabled={!fontLicense} onClick={() => onResend(index, 'again')}>
+                        <button disabled={!fontLicense} onClick={() => onResend(index)}>
                           Send again
                         </button>
                       </>
                     )}
-                    {item.fix === 'head' && run.finished && (
-                      <>
-                        <button onClick={() => onResend(index, 'overwrite')}>Update anyway</button>
-                        <button onClick={() => onResend(index, 'new')}>Send as a new project</button>
-                      </>
-                    )}
                     {!item.fix && run.finished && toBlitframe && item.result?.ok && signedIn && (
-                      <button onClick={() => onResend(index, 'again')}>Send again</button>
+                      <button onClick={() => onResend(index)}>Send again</button>
                     )}
                     {run.finished && toBlitframe && item.result?.ok && !signedIn && (
                       <button disabled={connection.status === 'connecting'} onClick={() => void services.connection.connect()} data-run-connect>

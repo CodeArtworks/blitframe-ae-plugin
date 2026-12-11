@@ -1,0 +1,410 @@
+import { useState, type CSSProperties, type ReactNode } from 'react';
+import type { Version } from '../../core/blitframe/types';
+import { ago } from '../../core/format';
+import { Icon } from '../components/Icon';
+import { useMenu } from '../hooks';
+import type { Renders } from './useRenders';
+
+// The ad's versions in Blitframe, newest first, each with its video. The chosen one plays on top and opens in After Effects from
+// there, as a new composition or in place of the one from this ad; the one in After Effects is marked.
+export function VersionsPanel({
+  versions,
+  loading,
+  empty,
+  hereId,
+  selectedId,
+  autoPlay,
+  busy,
+  waitingId,
+  replaceName,
+  uploading,
+  onCancelUpload,
+  listHeight,
+  renders,
+  onSelect,
+  onOpen,
+  onOpenUrl,
+  onUpload,
+  sendName,
+  onSend,
+  onRestore,
+  onCopy,
+}: {
+  versions: Version[] | null;
+  loading: boolean;
+  empty: ReactNode;
+  hereId: string | null;
+  selectedId: string | null;
+  autoPlay: boolean;
+  busy: boolean;
+  waitingId: string | null;
+  replaceName: string | null;
+  uploading: string | null;
+  onCancelUpload?: () => void;
+  listHeight: number | null;
+  renders: Renders;
+  onSelect: (v: Version) => void;
+  onOpen: (v: Version, replace: boolean) => void;
+  onOpenUrl: (url: string) => void;
+  onUpload: (() => void) | null;
+  sendName?: string | null;
+  onSend?: (() => void) | null;
+  onRestore?: (v: Version) => void;
+  onCopy?: (v: Version) => void;
+}) {
+  const [menuFor, setMenuFor] = useState<{ id: string; at: CSSProperties } | null>(null);
+  const [menuOpen, setMenuOpen, menuRoot] = useMenu<HTMLDivElement>();
+  const [broken, setBroken] = useState<string | null>(null);
+  const shownMenu = menuOpen ? (menuFor?.id ?? null) : null;
+  const [openMenu, setOpenMenu, openRoot] = useMenu<HTMLDivElement>();
+  const hereNumber = versions?.find((v) => v.id === hereId)?.number ?? null;
+  const selected = versions?.find((v) => v.id === selectedId) ?? versions?.[0] ?? null;
+  const problemOf = (v: Version) =>
+    v.renderable
+      ? ''
+      : "Can't render: " + (v.problems[0] ?? 'it has a problem') + (v.problems.length > 1 ? ' (and ' + (v.problems.length - 1) + ' more)' : '');
+  const mp4Of = (v: Version) => {
+    const video = renders.videoOf(v.id);
+    return video?.status === 'succeeded' ? (video.output?.mp4Url ?? null) : null;
+  };
+
+  const head = (
+    <div className="versions-head">
+      <span className="colhead">Versions</span>
+      {versions && <span className="muted">{versions.length}</span>}
+      <span className="spacer" />
+      {uploading && (
+        <span className="muted versions-uploading" data-versions-uploading>
+          <Icon name="spinner" className="spin" />
+          {uploading}
+          {onCancelUpload && (
+            <button className="link" onClick={onCancelUpload} data-versions-upload-cancel>
+              Cancel
+            </button>
+          )}
+        </span>
+      )}
+      {sendName && onSend && !uploading && (
+        <button className="versions-site versions-send" onClick={onSend} title={'Upload ' + sendName + ' as the next version'} data-versions-send>
+          <Icon name="arrowUp" />
+          <span className="label ellipsis">Upload {sendName}</span>
+        </button>
+      )}
+      {onUpload && !uploading && (
+        <button
+          className="versions-site"
+          onClick={onUpload}
+          title={sendName ? 'Upload another composition' : 'Upload a composition as the next version'}
+          aria-label={sendName ? 'Upload another composition' : undefined}
+          data-versions-upload
+        >
+          <Icon name={sendName ? 'more' : 'arrowUp'} />
+          {!sendName && <span className="label">Upload</span>}
+        </button>
+      )}
+    </div>
+  );
+
+  if (!versions || !selected)
+    return (
+      <div className="versions" data-versions>
+        <div className="player player-none" data-player>
+          {loading ? <Icon name="spinner" className="spin" /> : <Icon name="film" />}
+        </div>
+        {head}
+        {loading ? (
+          <ul className="timeline" aria-busy="true" data-versions-loading>
+            {[0, 1, 2].map((i) => (
+              <li key={i} className="v skeleton-row">
+                <span className="v-thumb skeleton" />
+                <span className="skeleton" style={{ width: '60%' }} />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div className="versions-empty">{versions ? <p className="faint">No versions yet</p> : empty}</div>
+        )}
+      </div>
+    );
+
+  const video = renders.videoOf(selected.id);
+  const url = mp4Of(selected);
+  const pending = video?.status === 'queued' || video?.status === 'rendering' || renders.starting(selected.id);
+  const error =
+    renders.errorOf(selected.id) ?? (video?.status === 'failed' ? 'The render failed: ' + (video.error?.message ?? 'no reason given') : null);
+  const poster = renders.posterOf(selected);
+  const c = selected.composition;
+  const here = selected.id === hereId;
+  const newer = hereNumber !== null && selected.number > hereNumber;
+
+  return (
+    <div className="versions" data-versions>
+      <div className="player" style={{ aspectRatio: c ? c.width + ' / ' + c.height : '16 / 9' }} data-player={selected.number}>
+        {url && broken !== video!.id ? (
+          <video
+            key={video!.id}
+            src={url}
+            poster={video!.output?.posterUrl ?? undefined}
+            controls
+            autoPlay={autoPlay}
+            playsInline
+            onError={() => (Date.parse(video!.output!.expiresAt) < Date.now() + 60_000 ? renders.reload() : setBroken(video!.id))}
+            data-player-video
+          />
+        ) : (
+          <div
+            className="player-state"
+            style={poster ? { backgroundImage: 'linear-gradient(rgba(0,0,0,.6), rgba(0,0,0,.6)), url("' + poster + '")' } : undefined}
+          >
+            {url ? (
+              <>
+                <span>This video doesn't play here.</span>
+                <button className="outline" onClick={() => onOpenUrl(url)} data-player-download>
+                  Download MP4
+                </button>
+              </>
+            ) : pending ? (
+              <>
+                <Icon name="spinner" className="spin" />
+                <span>{video?.status === 'rendering' ? 'Rendering version ' + selected.number + '…' : 'Waiting to render…'}</span>
+              </>
+            ) : !selected.renderable ? (
+              <span className="error-text" title={selected.problems.join('\n')}>
+                {problemOf(selected)}
+              </span>
+            ) : (
+              <>
+                {error ? <span className="error-text">{error}</span> : <span className="muted">No video of version {selected.number} yet</span>}
+                <button
+                  className="outline"
+                  disabled={!renders.loaded}
+                  onClick={() => {
+                    onSelect(selected);
+                    void renders.render(selected.id);
+                  }}
+                  data-player-render
+                >
+                  {error ? 'Try again' : 'Render video'}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="player-caption">
+        <div className="player-title">
+          <strong>Version {selected.number}</strong>
+          <span className="muted ellipsis" title={selected.message}>
+            {selected.message}
+          </span>
+        </div>
+        {here ? (
+          <span className="v-tag here" data-player-here>
+            In After Effects
+          </span>
+        ) : (
+          <div className={'menu-anchor split-button' + (replaceName ? ' has-menu' : '')} ref={openRoot}>
+            <button
+              className={newer ? 'primary' : 'outline'}
+              disabled={busy || waitingId === selected.id}
+              onClick={() => onOpen(selected, false)}
+              title={'Open version ' + selected.number + ' in After Effects as a new composition'}
+              data-player-open
+            >
+              {waitingId === selected.id ? 'Waiting for After Effects' : 'Open in After Effects'}
+            </button>
+            {replaceName && (
+              <button
+                className={(newer ? 'primary' : 'outline') + ' split-more'}
+                disabled={busy || waitingId === selected.id}
+                aria-label="More ways to open"
+                aria-expanded={openMenu}
+                onClick={() => setOpenMenu(!openMenu)}
+                data-player-open-more
+              >
+                <Icon name="chevronDown" />
+              </button>
+            )}
+            {openMenu && replaceName && (
+              <div className="menu up open-menu" role="menu" data-open-menu>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenMenu(false);
+                    onOpen(selected, false);
+                  }}
+                  data-open-new
+                >
+                  <span>Open as a new composition</span>
+                  <span className="muted ellipsis" title={'Keeps ' + replaceName + ' as it is'}>
+                    Keeps {replaceName} as it is
+                  </span>
+                </button>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenMenu(false);
+                    onOpen(selected, true);
+                  }}
+                  data-open-replace
+                >
+                  <span className="ellipsis" title={'Replace ' + replaceName}>
+                    Replace {replaceName}
+                  </span>
+                  <span className="muted ellipsis">Layers that use it switch to version {selected.number}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      {head}
+      <ul className="timeline" style={listHeight ? { maxHeight: listHeight } : undefined} data-timeline>
+        {versions.map((v, i) => {
+          const isHere = v.id === hereId;
+          const fresh = i === 0 && hereNumber !== null && v.number > hereNumber;
+          const r = renders.videoOf(v.id);
+          const poster = renders.posterOf(v);
+          const busyRender = r?.status === 'queued' || r?.status === 'rendering';
+          const problem = problemOf(v);
+          const mp4 = mp4Of(v);
+          return (
+            <li
+              key={v.id}
+              className={'v' + (isHere ? ' here' : '') + (v.id === selected.id ? ' picked' : '') + (shownMenu === v.id ? ' menu-open' : '')}
+              data-version={v.number}
+            >
+              <button
+                className="v-main"
+                aria-pressed={v.id === selected.id}
+                onClick={() => onSelect(v)}
+                title={'Play version ' + v.number}
+                data-version-select
+              >
+                <span className="v-thumb" title={poster || busyRender ? undefined : 'No thumbnail'}>
+                  {poster && <img src={poster} alt="" />}
+                  {busyRender && <Icon name="spinner" className="spin" />}
+                  {!poster && !busyRender && <Icon name="film" />}
+                </span>
+                <span className="v-text">
+                  <span className="v-title">
+                    <strong>v{v.number}</strong>
+                    {isHere && <span className="v-tag here">In After Effects</span>}
+                    {fresh && <span className="v-tag fresh">New</span>}
+                  </span>
+                  <span className={'v-sub ellipsis' + (problem ? ' error-text' : ' muted')} title={problem ? v.problems.join('\n') : v.message}>
+                    <span title={new Date(v.createdAt).toLocaleString()}>{ago(Date.parse(v.createdAt))}</span>
+                    {' · ' + (problem || v.message)}
+                  </span>
+                </span>
+              </button>
+              <div className="menu-anchor v-more" ref={shownMenu === v.id ? menuRoot : undefined}>
+                <button
+                  className="icon"
+                  aria-label={'More for version ' + v.number}
+                  aria-expanded={shownMenu === v.id}
+                  onClick={(e) => {
+                    const box = e.currentTarget.getBoundingClientRect();
+                    const up = box.bottom + 150 > window.innerHeight;
+                    setMenuFor({
+                      id: v.id,
+                      at: {
+                        right: window.innerWidth - box.right,
+                        ...(up ? { top: 'auto', bottom: window.innerHeight - box.top + 2 } : { top: box.bottom + 2 }),
+                      },
+                    });
+                    setMenuOpen(shownMenu !== v.id);
+                  }}
+                  data-version-more
+                >
+                  <Icon name="more" />
+                </button>
+                {shownMenu === v.id && (
+                  <div className="menu v-menu" role="menu" style={menuFor?.at} data-version-menu>
+                    <button
+                      role="menuitem"
+                      disabled={busy || isHere || waitingId === v.id}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpen(v, false);
+                      }}
+                      data-version-open
+                    >
+                      {isHere ? 'In After Effects' : waitingId === v.id ? 'Waiting for After Effects' : 'Open in After Effects'}
+                    </button>
+                    {replaceName && !isHere && (
+                      <button
+                        role="menuitem"
+                        disabled={busy || waitingId === v.id}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onOpen(v, true);
+                        }}
+                        data-version-replace
+                      >
+                        <span className="ellipsis" title={'Replace ' + replaceName}>
+                          Replace {replaceName}
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      role="menuitem"
+                      disabled={!mp4}
+                      title={mp4 ? undefined : 'Render the video first'}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        if (mp4) onOpenUrl(mp4);
+                      }}
+                      data-version-download
+                    >
+                      Download MP4
+                    </button>
+                    <button
+                      role="menuitem"
+                      disabled={!v.renderable || busyRender || !renders.loaded}
+                      title={problem || undefined}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onSelect(v);
+                        void renders.render(v.id);
+                      }}
+                      data-version-render
+                    >
+                      {mp4 ? 'Render again' : 'Render video'}
+                    </button>
+                    {(onRestore || onCopy) && <hr />}
+                    {onRestore && v.id !== versions?.[0]?.id && (
+                      <button
+                        role="menuitem"
+                        title={'Add a new version with the files of version ' + v.number}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onRestore(v);
+                        }}
+                        data-version-restore
+                      >
+                        Make this the newest
+                      </button>
+                    )}
+                    {onCopy && (
+                      <button
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onCopy(v);
+                        }}
+                        data-version-copy
+                      >
+                        New ad from this version
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}

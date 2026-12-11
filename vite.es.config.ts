@@ -86,10 +86,16 @@ export function extendscriptConfig(opts: { entry: string; outPath: string; cepCo
   }
 
   const watcher = watch(config);
+  let built = false;
   watcher.on('event', (event) => {
     if (event.code === 'BUNDLE_END') {
       event.result.close();
-      // Vite cannot be told to reload from outside its root, so touching each panel's page triggers it.
+      // Vite cannot be told to reload from outside its root, so touching each panel's page triggers it. The first build only
+      // starts the server; touching then reloads pages that opened in the meantime, mid-test.
+      if (!built) {
+        built = true;
+        return;
+      }
       for (const html of panelHtml) {
         if (fs.existsSync(html)) fs.writeFileSync(html, fs.readFileSync(html, 'utf8'));
       }

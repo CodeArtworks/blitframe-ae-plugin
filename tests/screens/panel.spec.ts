@@ -147,29 +147,150 @@ test('a failed export says what went wrong', async ({ page }) => {
   await expect(page.locator('[data-run-item="failed"]')).toContainText('The composition could not be read.');
 });
 
-test('exports to Blitframe, and the Validator lists what to fix with a link to the project', async ({ page }) => {
-  await open(page, 'state=blitframe');
-  await page.locator('[data-export-blitframe]').click();
-  await expect(page.locator('[data-run="done"]')).toContainText('In Blitframe · version 1');
+const upload = async (page: Page, comp: number, target?: string) => {
+  await page.locator('[data-home-upload], [data-versions-upload]').first().click();
+  await page.locator(`[data-upload-comp="${comp}"]`).click();
+  if (target) await page.locator(`[data-upload-target="${target}"]`).click();
+  await page.locator('[data-upload-send]').click();
+  await expect(page.locator('[data-upload-dialog]')).toHaveCount(0);
+};
+
+test('uploads a composition as a new ad, opens it, and the Validator shows what Blitframe found', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe', { width: 1100, height: 700 });
+  await upload(page, 15);
+  await expect(page.locator('[data-toast]')).toHaveText('Sent Price tag as version 1');
+  await expect(page.locator('[data-ad-name]')).toHaveText('Price tag');
+  await expect(page.locator('[data-side] [data-version]')).toHaveCount(1);
   await page.locator('[data-validator-toggle]').click();
   await expect(page.locator('[data-validator]')).toContainText('Exported to Blitframe');
-  await expect(page.locator('[data-validator] .vrow:not(.head)')).toHaveCount(4);
+  await expect(page.locator('[data-validator]')).toContainText('Recoleta-Black');
+});
+
+test('an upload never stops to ask about fonts', async ({ page }) => {
+  await open(page, 'state=fonts&tab=blitframe&signedIn=1', { width: 1100, height: 700 });
+  await upload(page, 15);
+  await expect(page.locator('[data-toast]')).toHaveText('Sent Price tag as version 1');
+  await expect(page.locator('[data-fonts]')).toHaveCount(0);
 });
 
 test('sends again after a failed send, without exporting again', async ({ page }) => {
-  await open(page, 'state=send-fails');
-  await page.locator('[data-export-blitframe]').click();
+  await open(page, 'state=send-fails&tab=blitframe');
+  await upload(page, 15);
   await expect(page.locator('[data-run-item="failed"]')).toContainText('Exported, not sent');
   await page.getByRole('button', { name: 'Send again' }).click();
-  await expect(page.locator('[data-run="done"]')).toContainText('In Blitframe');
+  await expect(page.locator('[data-toast]')).toHaveText('Sent Price tag as version 1');
+  await expect(page.locator('[data-ad-name]')).toHaveText('Price tag');
+  await expect(page.locator('[data-run]')).toHaveCount(0);
 });
 
-test('signed out, the main button connects first', async ({ page }) => {
-  await open(page, 'state=export');
-  await expect(page.locator('[data-export-blitframe]')).toHaveText('Connect to Blitframe');
-  await page.locator('[data-export-blitframe]').click();
-  await expect(page.locator('[data-export-blitframe]')).toHaveText('Export to Blitframe');
+test('signed out, the Blitframe tab asks to sign in, then lists the ads', async ({ page }) => {
+  await open(page, 'state=export&tab=blitframe');
+  await expect(page.locator('[data-home]')).toHaveCount(0);
+  await page.locator('[data-signin-button]').click();
+  await expect(page.locator('[data-ad-card]')).toHaveCount(4);
 });
+
+test('the upload dialog picks the open composition and the ad it came from, and a new ad for one from nowhere', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1');
+  await page.locator('[data-home-upload]').click();
+  await expect(page.locator('[data-upload-comp="11"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('[data-upload-target="p-1"]')).toHaveAttribute('aria-checked', 'true');
+  await page.locator('[data-upload-comp="14"]').click();
+  await expect(page.locator('[data-upload-target="new"]')).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-upload-dialog]')).toHaveCount(0);
+});
+
+test('an upload from an open ad adds its next version', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1&ad=1', { width: 1100, height: 700 });
+  await page.locator('[data-versions-upload]').click();
+  await page.locator('[data-upload-comp="14"]').click();
+  await expect(page.locator('[data-upload-target="p-1"]')).toHaveAttribute('aria-checked', 'true');
+  await page.locator('[data-upload-send]').click();
+  await expect(page.locator('[data-versions-uploading]')).toBeVisible();
+  await expect(page.locator('[data-toast]')).toHaveText('Sent Lower third as version 14');
+});
+
+test('one click uploads the composition from the open ad as its next version', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1&ad=1', { width: 1100, height: 700 });
+  await expect(page.locator('[data-versions-send]')).toHaveAttribute('title', 'Upload Summer Sale 16x9 as the next version');
+  await page.locator('[data-versions-send]').click();
+  await expect(page.locator('[data-upload-dialog]')).toHaveCount(0);
+  await expect(page.locator('[data-toast]')).toHaveText('Sent Summer Sale 16x9 as version 14');
+});
+
+test('inside one ad, a composition from another ad goes back to its own, and Enter uploads it', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1', { width: 1100, height: 700 });
+  await page.locator('[data-ad-card="p-2"]').click();
+  await expect(page.locator('[data-versions-send]')).toHaveCount(0);
+  await page.locator('[data-versions-upload]').click();
+  await expect(page.locator('[data-upload-comp="11"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('[data-upload-target="p-1"]')).toHaveAttribute('aria-checked', 'true');
+  await page.locator('[data-upload-comp="14"]').click();
+  await expect(page.locator('[data-upload-target="p-2"]')).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-upload-dialog]')).toHaveCount(0);
+  await expect(page.locator('[data-toast]')).toContainText('Sent Lower third as version');
+});
+
+test('home lists the ads, marks the one from After Effects, and New ad opens an empty ad to describe', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1&agents=ready', { width: 1100, height: 700 });
+  await expect(page.locator('[data-ad-card="p-1"]')).toContainText('In After Effects');
+  await expect(page.locator('[data-ad-card="p-4"]')).toContainText('No versions yet');
+  await page.locator('[data-home-new]').click();
+  await expect(page.locator('[data-chat-start]')).toContainText('What should Untitled ad be?');
+  await expect(page.locator('[data-chat-input]')).toBeFocused();
+  await page.keyboard.type('A 6-second winter promo for boots');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-ad-name]')).toHaveText('A 6-second winter promo for boots');
+  await page.locator('[data-back]').click();
+  await expect(page.locator('[data-ad-card]').first()).toContainText('A 6-second winter promo for boots');
+});
+
+test('the newest version plays on the right and opens in After Effects', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1&ad=1', { width: 1100, height: 700 });
+  await expect(page.locator('[data-player]')).toHaveAttribute('data-player', '13');
+  await expect(page.locator('[data-version="13"]')).toContainText('New');
+  await expect(page.locator('[data-version="12"]')).toContainText('In After Effects');
+  await expect(page.locator('[data-version="11"]')).toContainText("Can't render: Font Gotham Bold is missing");
+  await expect(page.locator('[data-player-video], [data-player-download]')).toBeVisible({ timeout: 15_000 });
+  await page.locator('[data-player-open]').click();
+  await expect(page.locator('[data-toast]')).toHaveText('Version 13 is open in After Effects');
+  await expect(page.locator('[data-player-here]')).toBeVisible();
+});
+
+test('a version can replace the composition from its ad', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1&ad=1', { width: 1100, height: 700 });
+  await page.locator('[data-player-open-more]').click();
+  await expect(page.locator('[data-open-menu]')).toContainText('Replace Summer Sale 16x9');
+  await page.locator('[data-open-replace]').click();
+  await expect(page.locator('[data-toast]')).toHaveText('Version 13 replaced Summer Sale 16x9');
+  await expect(page.locator('[data-version="13"]')).toContainText('In After Effects');
+});
+
+test('a version that cannot render says why instead of offering a video', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1&ad=1', { width: 1100, height: 700 });
+  await page.locator('[data-version="11"] [data-version-select]').click();
+  await expect(page.locator('[data-player]')).toContainText("Can't render: Font Gotham Bold is missing");
+  await expect(page.locator('[data-player-render]')).toHaveCount(0);
+});
+
+test('in a narrow panel the versions sit above the chat', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1&agents=ready&ad=1', { width: 440, height: 700 });
+  await expect(page.locator('[data-version]')).toHaveCount(3);
+  await expect(page.locator('[data-chat-input]')).toBeVisible();
+});
+
+for (const [plan, message] of [
+  ['Free', "on Free, which doesn't store files"],
+  ['Trial', 'more than the'],
+]) {
+  test(`a ${plan} plan stops an upload before it starts`, async ({ page }) => {
+    await open(page, 'state=blitframe&tab=blitframe&plan=' + plan);
+    await upload(page, 15);
+    await expect(page.locator('[data-run-item="failed"]')).toContainText(message);
+  });
+}
 
 test('settings belong to each composition, and Cancel throws changes away', async ({ page }) => {
   await open(page, 'state=export');
@@ -236,24 +357,21 @@ test("opens a composition's report from its Report link, and Close goes back to 
   await expect(row(page, 13)).toBeVisible();
 });
 
-test('the Blitframe button is the main one and Export locally the second, connected or not', async ({ page }) => {
+test('Export saves only to this computer, signed in or not', async ({ page }) => {
   for (const query of ['state=export&signedIn=0', 'state=blitframe']) {
     await open(page, query);
-    await expect(page.locator('[data-export-blitframe]')).toHaveClass(/primary/);
-    await expect(page.locator('[data-export-folder]')).toHaveText('Export locally');
-    await expect(page.locator('[data-export-folder]')).toHaveClass(/outline/);
+    await expect(page.locator('#view-export [data-export-blitframe]')).toHaveCount(0);
+    await expect(page.locator('[data-export-folder]')).toHaveText('Export');
+    await expect(page.locator('[data-export-folder]')).toHaveClass(/primary/);
   }
 });
 
-test('with nothing ticked, both export buttons keep their green, only faded', async ({ page }) => {
-  await open(page, 'state=blitframe');
+test('with nothing ticked, Export keeps its green, only faded', async ({ page }) => {
+  await open(page, 'state=export');
   await tick(page, 11).uncheck();
   const css = (selector: string, prop: string) => page.locator(selector).evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
-  await expect(page.locator('[data-export-blitframe]')).toBeDisabled();
   await expect(page.locator('[data-export-folder]')).toBeDisabled();
-  expect(await css('[data-export-blitframe]', 'background-color')).not.toBe(await css('[data-refresh]', 'background-color'));
-  expect(await css('[data-export-folder]', 'border-top-color')).toBe(await css('.tab[aria-selected="true"]', 'border-bottom-color'));
-  expect(await css('[data-export-blitframe]', 'opacity')).toBe('0.45');
+  expect(await css('[data-export-folder]', 'background-color')).not.toBe(await css('[data-refresh]', 'background-color'));
   expect(await css('[data-export-folder]', 'opacity')).toBe('0.45');
 });
 
@@ -269,24 +387,160 @@ test('imports a project folder and can take it out again', async ({ page }) => {
   await expect(page.locator('[data-open-composition]')).toBeDisabled();
 });
 
-test('imports a version from Blitframe and links the composition to it', async ({ page }) => {
-  await open(page, 'state=import');
-  await page.locator('[data-import-blitframe]').click();
-  await page.locator('[data-pick-project="p-1"] input').check();
-  await expect(page.locator('[data-pick-project="p-1"] select[aria-label="Version"]')).toBeVisible();
-  await page.locator('[data-picker-import]').click();
-  await expect(page.locator('[data-import-log]')).toContainText('Linked to Summer Sale 16x9 in Blitframe');
+test('the chat sends a message, folds its steps, and offers the version the agent made', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1&agents=ready&ad=1', { width: 1100, height: 700 });
+  await page.locator('[data-chat-input]').fill('Change the headline to Winter Edition');
+  await page.locator('[data-chat-input]').press('Enter');
+  await expect(page.locator('[data-chat-msg="user"]')).toHaveText('Change the headline to Winter Edition');
+  await expect(page.locator('[data-chat-msg="agent"] strong').first()).toHaveText('Version 14');
+  await expect(page.locator('[data-chat-msg="agent"] li')).toHaveCount(2);
+  await expect(page.locator('[data-chat-steps="folded"]')).toContainText('2 steps · Made a new version');
+  await page.locator('[data-chat-steps="folded"]').click();
+  await expect(page.locator('[data-step="blitframe_inspect_layers"]')).toHaveText('Read its layers');
+  await expect(page.locator('[data-toast]')).toHaveText('Version 14 is ready');
+  await expect(page.locator('[data-player]')).toHaveAttribute('data-player', '14');
+  await expect(page.locator('[data-player]')).toContainText('Rendering version 14');
+  await expect(page.locator('[data-player-video], [data-player-download]')).toBeVisible({ timeout: 15_000 });
+  await page.locator('[data-chat-version="14"] [data-chat-replace-version]').click();
+  await expect(page.locator('[data-toast]')).toHaveText('Version 14 replaced Summer Sale 16x9');
+  await expect(page.locator('[data-chat-version="14"]')).toContainText('In After Effects');
+  await expect(page.locator('[data-chat-msg="user"]')).toHaveText('Change the headline to Winter Edition');
 });
 
-test('signed out, Import from Blitframe connects first', async ({ page }) => {
-  await open(page, 'state=import&signedIn=0');
-  await expect(page.locator('[data-import-blitframe]')).toHaveText('Connect to Blitframe');
+test('a version that fails to open goes back to the chat in one click', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1&agents=ready&ad=1&importFails=1', { width: 1100, height: 700 });
+  await page.locator('[data-player-open]').click();
+  await page.locator('[data-import-back]').click();
+  await expect(page.locator('[data-chat-input]')).toBeVisible();
+});
+
+test('a chat keeps working after its ad is left, and says on its card and the other ad when its version is ready', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&agents=ready&ad=1&turnMs=1500', { width: 1100, height: 700 });
+  await page.locator('[data-chat-input]').fill('Make it winter');
+  await page.locator('[data-chat-input]').press('Enter');
+  await expect(page.locator('[data-chat-stop]')).toBeVisible();
+  await page.locator('[data-back]').click();
+  await expect(page.locator('[data-ad-card="p-1"]')).toContainText('Working…');
+  await page.locator('[data-ad-card="p-2"]').click();
+  await expect(page.locator('[data-ad-others]')).toHaveText('1 working');
+  await expect(page.locator('[data-ad-others]')).toHaveText('1 ready', { timeout: 10_000 });
+  await expect(page.locator('[data-toast]')).toContainText('Version 14 of Summer Sale 16x9 is ready');
+  await page.locator('[data-toast-action]').click();
+  await expect(page.locator('[data-ad-name]')).toHaveText('Summer Sale 16x9');
+  await expect(page.locator('[data-chat-version="14"]')).toBeVisible();
+});
+
+test('a message sent while the agent works waits its turn, then goes', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&agents=ready&ad=1&turnMs=1500', { width: 1100, height: 700 });
+  await page.locator('[data-chat-input]').fill('First');
+  await page.locator('[data-chat-input]').press('Enter');
+  await expect(page.locator('[data-chat-stop]')).toBeVisible();
+  await page.locator('[data-chat-input]').fill('Second');
+  await page.locator('[data-chat-input]').press('Enter');
+  await expect(page.locator('[data-chat-queued]')).toHaveText(/Second/);
+  await expect(page.locator('[data-chat-queued]')).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.locator('[data-chat-msg="user"]')).toHaveText(['First', 'Second']);
+});
+
+test('Send now hands Claude the waiting message while it works', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&agents=ready&ad=1&turnMs=60000', { width: 1100, height: 700 });
+  await page.locator('[data-chat-input]').fill('First');
+  await page.locator('[data-chat-input]').press('Enter');
+  await expect(page.locator('[data-chat-steps]')).toBeVisible();
+  await page.locator('[data-chat-input]').fill('Make it blue instead');
+  await page.locator('[data-chat-input]').press('Enter');
+  await page.locator('[data-chat-send-now]').click();
+  await expect(page.locator('[data-chat-queued]')).toHaveCount(0);
+  await expect(page.locator('[data-chat-msg="user"]')).toHaveText(['First', 'Make it blue instead']);
+  await expect(page.locator('[data-chat-msg="agent"]')).toContainText('Noted: Make it blue instead');
+  await expect(page.locator('[data-chat-stop]')).toBeVisible();
+});
+
+test('Send now on ChatGPT stops its turn and sends the waiting message next', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&agents=ready&ad=1&turnMs=60000', { width: 1100, height: 700 });
+  await page.locator('[data-chat-agent]').click();
+  await page.locator('[data-pick-agent="codex"]').click();
+  await page.locator('[data-chat-agent]').click();
+  await page.locator('[data-chat-input]').fill('First');
+  await page.locator('[data-chat-input]').press('Enter');
+  await expect(page.locator('[data-chat-steps]')).toBeVisible();
+  await page.locator('[data-chat-input]').fill('Make it blue instead');
+  await page.locator('[data-chat-input]').press('Enter');
+  await page.locator('[data-chat-send-now]').click();
+  await expect(page.locator('[data-chat-queued]')).toHaveCount(0);
+  await expect(page.locator('[data-chat-msg="user"]')).toHaveText(['First', 'Make it blue instead']);
+  await expect(page.locator('[data-chat-stop]')).toBeVisible();
+});
+
+test('a file added with + goes to Blitframe and the agent is told where it is', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&agents=ready&ad=1', { width: 1100, height: 700 });
+  await page.locator('[data-chat-add]').click();
+  await expect(page.locator('[data-chat-file]')).toHaveText('logo.png');
+  await expect(page.locator('[data-chat-file] .spin')).toHaveCount(0);
+  await page.locator('[data-chat-input]').fill('Use this logo');
+  await page.locator('[data-chat-input]').press('Enter');
+  await expect(page.locator('[data-chat-msg="user"]')).toContainText('Use this logo');
+  await expect(page.locator('[data-chat-msg="user"] .pill')).toHaveText('logo.png');
+});
+
+test('the upload dialog lists the ads, not the compositions used inside them', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1&agents=ready&ad=1', { width: 1100, height: 700 });
+  await page.locator('[data-versions-upload]').click();
+  await expect(page.locator('[data-upload-comp]')).toHaveCount(4);
+  await page.locator('[data-upload-nested]').click();
+  await expect(page.locator('[data-upload-comp]')).toHaveCount(5);
+});
+
+test('Escape closes the upload dialog without stopping a running chat', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&agents=ready&ad=1&turnMs=60000', { width: 1100, height: 700 });
+  await page.locator('[data-chat-input]').fill('First');
+  await page.locator('[data-chat-input]').press('Enter');
+  await expect(page.locator('[data-chat-stop]')).toBeVisible();
+  await page.locator('[data-versions-upload]').click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-upload-dialog]')).toHaveCount(0);
+  await expect(page.locator('[data-chat-stop]')).toBeVisible();
+  await page.locator('[data-chat-input]').press('Escape');
+  await expect(page.locator('[data-chat-stop]')).toHaveCount(0);
+});
+
+test('a chat that After Effects closed on offers to continue', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&agents=ready&ad=1&cut=1', { width: 1100, height: 700 });
+  await expect(page.locator('[data-chat-cut]')).toBeVisible();
+  await page.locator('[data-chat-continue]').click();
+  await expect(page.locator('[data-chat-msg="user"]').last()).toHaveText('Continue');
+  await expect(page.locator('[data-chat-cut]')).toHaveCount(0);
+});
+
+test('one menu chooses the agent, model and effort, and the chip names the agent and model', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1&agents=ready&ad=1');
+  await page.locator('[data-chat-agent]').click();
+  await page.locator('[data-pick-agent="claude"]').click();
+  await page.locator('[data-pick-model="opus"]').click();
+  await page.locator('[data-pick-effort="high"]').click();
+  await expect(page.locator('[data-pick-effort="high"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('[data-chat-agent]')).toHaveText('Claude · Opus');
+});
+
+test("the agent's error shows in the chat", async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1&agents=ready&chat=fails&ad=1');
+  await page.locator('[data-chat-input]').fill('Hello');
+  await page.locator('[data-chat-send]').click();
+  await expect(page.locator('[data-chat-msg="error"]')).toContainText('not supported');
+});
+
+test('Import works on this computer only, signed in or not', async ({ page }) => {
+  for (const query of ['state=import&signedIn=0', 'state=import']) {
+    await open(page, query);
+    await expect(page.locator('#view-import [data-import-blitframe]')).toHaveCount(0);
+    await expect(page.locator('[data-import-local]')).toBeEnabled();
+  }
 });
 
 for (const width of [880, 560, 300]) {
   test(`every tab can be reached at ${width}px`, async ({ page }) => {
     await open(page, 'state=blitframe', { width, height: 560 });
-    for (const id of ['import', 'features', 'export']) {
+    for (const id of ['import', 'blitframe', 'export']) {
       await page.locator('#tab-' + id).click();
       await expect(page.locator('#view-' + id)).toBeVisible();
       if (width < 520) await expect(page.locator('#tab-' + id)).toHaveAttribute('title', /.+/);
@@ -332,12 +586,6 @@ test('a project with no compositions says what to do', async ({ page }) => {
   await expect(page.locator('[data-export-empty]')).toContainText('No composition to export');
 });
 
-test('Supported Features shows each selected property per platform', async ({ page }) => {
-  await open(page, 'state=features');
-  await expect(page.locator('#view-features')).toContainText('Gaussian Blur');
-  await expect(page.locator('#view-features')).toContainText('Not supported');
-});
-
 test('the panel claims no keyboard shortcuts of its own', async ({ page }) => {
   await open(page, 'state=export');
   await page.locator('body').click();
@@ -347,4 +595,167 @@ test('the panel claims no keyboard shortcuts of its own', async ({ page }) => {
     return e.defaultPrevented;
   });
   expect(claimed).toBe(false);
+});
+
+test("the ad's name switches to another ad in two clicks, and still renames", async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1&agents=ready&ad=1', { width: 1100, height: 700 });
+  await page.locator('[data-ad-name]').click();
+  await expect(page.locator('[data-ad-switch]')).toHaveText(['Spring launch', 'Brand sting', 'Empty draft']);
+  await page.locator('[data-ad-switch="p-2"]').click();
+  await expect(page.locator('[data-ad-name]')).toHaveText('Spring launch');
+  await expect(page.locator('[data-ad-menu]')).toHaveCount(0);
+  await page.locator('[data-ad-name]').click();
+  await expect(page.locator('[data-ad-switch="p-1"]')).toContainText('In After Effects');
+  await page.locator('[data-ad-rename]').click();
+  await page.locator('[data-ad-name-input]').fill('Spring launch EU');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-ad-name]')).toHaveText('Spring launch EU');
+});
+
+test('opening After Effects on another ad’s project offers that ad, once', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1&agents=ready&ad=2', { width: 1100, height: 700 });
+  await expect(page.locator('[data-ad-suggest]')).toContainText('This project is from Summer Sale 16x9.');
+  await page.locator('[data-ad-suggest-open]').click();
+  await expect(page.locator('[data-ad-name]')).toHaveText('Summer Sale 16x9');
+  await expect(page.locator('[data-ad-suggest]')).toHaveCount(0);
+  await page.locator('[data-ad-name]').click();
+  await page.locator('[data-ad-switch="p-2"]').click();
+  await expect(page.locator('[data-ad-name]')).toHaveText('Spring launch');
+  await expect(page.locator('[data-ad-suggest]')).toHaveCount(0);
+});
+
+test('staying on the open ad keeps it', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1&agents=ready&ad=2', { width: 1100, height: 700 });
+  await page.locator('[data-ad-suggest-stay]').click();
+  await expect(page.locator('[data-ad-suggest]')).toHaveCount(0);
+  await expect(page.locator('[data-ad-name]')).toHaveText('Spring launch');
+});
+
+test("the project's own ad, or no ad open, asks nothing", async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1&agents=ready&ad=1', { width: 1100, height: 700 });
+  await expect(page.locator('[data-versions-send]')).toBeVisible();
+  await expect(page.locator('[data-ad-suggest]')).toHaveCount(0);
+  await open(page, 'state=blitframe&tab=blitframe&linked=1&agents=ready', { width: 1100, height: 700 });
+  await page.locator('[data-ad-card="p-2"]').click();
+  await expect(page.locator('[data-ad-name]')).toHaveText('Spring launch');
+  await expect(page.locator('[data-ad-suggest]')).toHaveCount(0);
+});
+
+const BLITFRAME = 'state=blitframe&tab=blitframe&linked=1&agents=ready';
+
+test('deleting the open ad asks first, then goes home without it and unlinks its composition', async ({ page }) => {
+  await open(page, BLITFRAME + '&ad=1', { width: 1100, height: 700 });
+  await page.locator('[data-ad-name]').click();
+  await page.locator('[data-ad-delete]').click();
+  await expect(page.locator('[data-delete-dialog]')).toContainText('Delete Summer Sale 16x9?');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-delete-dialog]')).toHaveCount(0);
+  await expect(page.locator('[data-ad-name]')).toHaveText('Summer Sale 16x9');
+
+  await page.locator('[data-ad-name]').click();
+  await page.locator('[data-ad-delete]').click();
+  await page.locator('[data-delete-confirm]').click();
+  await expect(page.locator('[data-toast]')).toHaveText('Deleted Summer Sale 16x9');
+  await expect(page.locator('[data-ad-card]')).toHaveCount(3);
+  await expect(page.locator('[data-ad-card="p-1"]')).toHaveCount(0);
+  await page.locator('[data-home-upload]').click();
+  await expect(page.locator('[data-upload-comp="11"] .muted')).toHaveAttribute('title', '1920×1080');
+});
+
+test('an ad with a video rendering is not deleted, and the dialog says why', async ({ page }) => {
+  await open(page, BLITFRAME + '&rendering=1', { width: 1100, height: 700 });
+  await page.locator('[data-ad-card="p-2"] [data-ad-card-more]').click();
+  await page.locator('[data-ad-card-delete]').click();
+  await page.locator('[data-delete-confirm]').click();
+  await expect(page.locator('[data-delete-error]')).toHaveText('A video of this ad is still rendering. Wait for it to finish, then delete.');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator('[data-ad-card="p-2"]')).toBeVisible();
+});
+
+test('a card renames and duplicates an ad without opening it', async ({ page }) => {
+  await open(page, BLITFRAME, { width: 1100, height: 700 });
+  await page.locator('[data-ad-card="p-2"] [data-ad-card-more]').click();
+  await page.locator('[data-ad-card-rename]').click();
+  await page.locator('[data-ad-card-input]').fill('Spring launch EU');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-ad-card="p-2"]')).toContainText('Spring launch EU');
+  await expect(page.locator('[data-ad-name]')).toHaveCount(0);
+
+  await page.locator('[data-ad-card="p-4"] [data-ad-card-more]').click();
+  await expect(page.locator('[data-ad-card-duplicate]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.locator('[data-ad-card="p-2"] [data-ad-card-more]').click();
+  await page.locator('[data-ad-card-duplicate]').click();
+  await expect(page.locator('[data-ad-name]')).toHaveText('Spring launch EU copy');
+  await expect(page.locator('[data-toast]')).toHaveText('Made Spring launch EU copy');
+});
+
+test('an old version becomes the newest without losing any, and another starts a new ad', async ({ page }) => {
+  await open(page, BLITFRAME + '&ad=1', { width: 1100, height: 700 });
+  await page.locator('[data-version="13"] [data-version-more]').click();
+  await expect(page.locator('[data-version-restore]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.locator('[data-version="12"] [data-version-more]').click();
+  await page.locator('[data-version-restore]').click();
+  await expect(page.locator('[data-toast]')).toHaveText('Version 12 is now version 14');
+  await expect(page.locator('[data-version]')).toHaveCount(4);
+  await expect(page.locator('[data-version]').first()).toContainText('Restored version 12');
+
+  await page.locator('[data-version="11"] [data-version-more]').click();
+  await page.locator('[data-version-copy]').click();
+  await expect(page.locator('[data-ad-name]')).toHaveText('Summer Sale 16x9 v11 copy');
+});
+
+test('ads take the shape of their composition, and a story card stands taller than a wide one', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&signedIn=1', { width: 1100, height: 700 });
+  const height = async (id: string) => (await page.locator(`[data-ad-card="${id}"] .ad-thumb`).boundingBox())!;
+  const wide = await height('p-1');
+  const story = await height('p-2');
+  const square = await height('p-3');
+  expect(wide.width / wide.height).toBeCloseTo(16 / 9, 1);
+  expect(story.height / story.width).toBeCloseTo(16 / 9, 1);
+  expect(square.width / square.height).toBeCloseTo(1, 1);
+  expect(story.y).toBe(wide.y);
+});
+
+test('with every agent signed in, the chat starts with Claude', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1&agents=ready&ad=1', { width: 1100, height: 700 });
+  await expect(page.locator('.composer, [data-chat-input]').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Claude/ }).first()).toBeVisible();
+});
+
+test('an ad list that cannot load says so without loading placeholders', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&ads=offline', { width: 1100, height: 700 });
+  await expect(page.locator('[data-home]')).toContainText('Blitframe could not be reached');
+  await expect(page.locator('[data-home] .skeleton')).toHaveCount(0);
+});
+
+test('with no ads yet, Home offers the two ways to start and nothing to search', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&ads=none', { width: 1100, height: 700 });
+  await expect(page.locator('[data-home-empty]')).toContainText('No ads yet');
+  await expect(page.getByLabel('Search ads')).toHaveCount(0);
+  await page.locator('[data-home-empty] [data-home-upload]').click();
+  await expect(page.locator('[data-upload-dialog]')).toBeVisible();
+});
+
+test('a search with no match can be cleared in one click', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe', { width: 1100, height: 700 });
+  await page.getByLabel('Search ads').fill('winter');
+  await expect(page.locator('[data-home-empty]')).toContainText('No ad matches "winter"');
+  await page.locator('[data-home-clear]').click();
+  await expect(page.locator('[data-ad-card]')).toHaveCount(4);
+});
+
+test('an ad without a thumbnail says so on its card', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe', { width: 1100, height: 700 });
+  await expect(page.locator('[data-ad-card="p-4"] [data-no-thumb]')).toHaveText('No thumbnail');
+  await expect(page.locator('[data-ad-card="p-1"] [data-no-thumb]')).toHaveCount(0);
+});
+
+test('older ads load below the newest on request', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&many=1', { width: 1100, height: 700 });
+  await expect(page.locator('[data-ad-card="p-old"]')).toHaveCount(0);
+  await page.locator('[data-home-more]').click();
+  await expect(page.locator('[data-ad-card="p-old"]')).toBeVisible();
+  await expect(page.locator('[data-home-more]')).toHaveCount(0);
 });

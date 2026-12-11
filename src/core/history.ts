@@ -25,6 +25,8 @@ export interface BlitframeLink {
   variation: string;
   versionId: string | null;
   workspaceId: string;
+  // The Project panel folder an import made, which Replace removes with the composition; absent for one made in After Effects.
+  folderId?: number | null;
 }
 
 export interface RecentImport {

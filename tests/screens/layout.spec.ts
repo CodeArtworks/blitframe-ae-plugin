@@ -100,21 +100,151 @@ const SCREENS: Screen[] = [
       await page.locator('[data-run="done"]').waitFor({ timeout: 20_000 });
     },
   },
+  { name: 'blitframe-signed-out', state: 'export&tab=blitframe' },
+  { name: 'blitframe-home', state: 'blitframe&tab=blitframe&linked=1' },
+  { name: 'blitframe-upload', state: 'blitframe&tab=blitframe&linked=1', reach: go('[data-home-upload]') },
+  {
+    name: 'blitframe-new-ad',
+    state: 'blitframe&tab=blitframe&agents=ready',
+    reach: async (page) => {
+      await page.locator('[data-home-new]').click();
+      await page.locator('[data-chat-start]').waitFor({ timeout: 20_000 });
+    },
+  },
+  { name: 'blitframe-linked', state: 'blitframe&tab=blitframe&linked=1&ad=1' },
+  {
+    name: 'blitframe-chat',
+    state: 'blitframe&tab=blitframe&linked=1&agents=ready&ad=1',
+    reach: async (page) => {
+      await page.locator('[data-chat-input]').fill('Change the headline to Winter Edition');
+      await page.locator('[data-chat-send]').click();
+      await page.locator('[data-chat-version]').waitFor({ timeout: 20_000 });
+    },
+  },
+  {
+    name: 'blitframe-import-failed',
+    state: 'blitframe&tab=blitframe&linked=1&agents=ready&ad=1&importFails=1',
+    reach: async (page) => {
+      const open = page.locator('[data-player-open]');
+      if (await open.isVisible()) await open.click();
+      else {
+        await page.locator('[data-version]:first-child [data-version-more]').click();
+        await page.locator('[data-version-open]').click();
+      }
+      await page.locator('[data-import-back]').waitFor({ timeout: 20_000 });
+    },
+  },
+  {
+    name: 'blitframe-ad-menu',
+    state: 'blitframe&tab=blitframe&linked=1&agents=ready&ad=1',
+    reach: async (page) => {
+      await page.locator('[data-ad-name]').click();
+      await page.locator('[data-ad-switch]').first().waitFor();
+    },
+  },
+  {
+    name: 'blitframe-home-empty',
+    state: 'blitframe&tab=blitframe&ads=none',
+    reach: async (page) => {
+      await page.locator('[data-home-empty]').waitFor();
+    },
+  },
+  {
+    name: 'blitframe-home-no-match',
+    state: 'blitframe&tab=blitframe',
+    reach: async (page) => {
+      await page.locator('[data-ad-card]').first().waitFor();
+      await page.getByLabel('Search ads').fill('winter');
+      await page.locator('[data-home-empty]').waitFor();
+    },
+  },
+  {
+    name: 'blitframe-home-loading',
+    state: 'blitframe&tab=blitframe&ads=loading',
+    reach: async (page) => {
+      await page.locator('[data-home] .skeleton').first().waitFor();
+    },
+  },
+  {
+    name: 'blitframe-delete-dialog',
+    state: 'blitframe&tab=blitframe&linked=1&agents=ready&ad=1&rendering=1',
+    reach: async (page) => {
+      await page.locator('[data-ad-name]').click();
+      await page.locator('[data-ad-delete]').click();
+      await page.locator('[data-delete-confirm]').click();
+      await page.locator('[data-delete-error]').waitFor();
+    },
+  },
+  {
+    name: 'blitframe-card-menu',
+    state: 'blitframe&tab=blitframe&linked=1&agents=ready',
+    reach: async (page) => {
+      await page.locator('[data-ad-card-more]').first().click();
+      await page.locator('[data-ad-card-menu]').waitFor();
+    },
+  },
+  {
+    name: 'blitframe-ad-suggest',
+    state: 'blitframe&tab=blitframe&linked=1&agents=ready&ad=2',
+    reach: async (page) => {
+      await page.locator('[data-ad-suggest]').waitFor();
+    },
+  },
+  {
+    name: 'blitframe-chat-queue',
+    state: 'blitframe&tab=blitframe&agents=ready&ad=1&turnMs=60000',
+    reach: async (page) => {
+      await page.locator('[data-chat-input]').fill('Make it winter');
+      await page.locator('[data-chat-send]').click();
+      await page.locator('[data-chat-input]').fill('And make the logo bigger');
+      await page.locator('[data-chat-send]').click();
+      await page.locator('[data-chat-queue]').waitFor();
+    },
+  },
+  { name: 'blitframe-chat-picker', state: 'blitframe&tab=blitframe&linked=1&agents=ready&ad=1', reach: go('[data-chat-agent]') },
+  {
+    name: 'blitframe-open-menu',
+    state: 'blitframe&tab=blitframe&linked=1&ad=1',
+    reach: async (page) => {
+      // A short panel hides the player's caption; the version's own menu offers Replace there.
+      const more = page.locator('[data-player-open-more]');
+      if (await more.isVisible()) await more.click();
+      else await page.locator('[data-version]:first-child [data-version-more]').click();
+      await page.locator('[data-open-menu], [data-version-menu]').waitFor();
+    },
+  },
+  {
+    name: 'blitframe-version-menu',
+    state: 'blitframe&tab=blitframe&linked=1&ad=1',
+    reach: async (page) => {
+      await page.locator('[data-version="11"] [data-version-more]').click();
+      await page.locator('[data-version-menu]').waitFor();
+    },
+  },
+  {
+    name: 'blitframe-videos',
+    state: 'blitframe&tab=blitframe&linked=1&ad=1',
+    reach: async (page) => {
+      await page.locator('[data-version]:nth-child(2) [data-version-select]').click();
+      await page.locator('[data-player-video], [data-player-download]').waitFor({ state: 'attached', timeout: 20_000 });
+    },
+  },
   {
     name: 'done-blitframe-validator',
-    state: 'blitframe',
+    state: 'blitframe&tab=blitframe',
     reach: async (page) => {
-      await tickFirst(page, 2);
-      await page.locator('[data-export-blitframe]').click();
-      await page.locator('[data-run="done"]').waitFor({ timeout: 20_000 });
+      await page.locator('[data-home-upload]').click();
+      await page.locator('[data-upload-send]').click();
+      await page.locator('[data-toast]').waitFor({ timeout: 20_000 });
       await page.locator('[data-validator-toggle]').click();
     },
   },
   {
     name: 'send-failed',
-    state: 'send-fails',
+    state: 'send-fails&tab=blitframe',
     reach: async (page) => {
-      await page.locator('[data-export-blitframe]').click();
+      await page.locator('[data-home-upload]').click();
+      await page.locator('[data-upload-send]').click();
       await page.locator('[data-run-item="failed"]').waitFor({ timeout: 20_000 });
     },
   },
@@ -136,15 +266,6 @@ const SCREENS: Screen[] = [
     },
   },
   {
-    name: 'import-picker',
-    state: 'import',
-    reach: async (page) => {
-      await page.locator('[data-import-blitframe]').click();
-      await page.locator('[data-pick-project="p-1"] input').check();
-      await page.locator('[data-pick-project="p-1"] select[aria-label="Version"]').waitFor();
-    },
-  },
-  {
     name: 'reports-open',
     state: 'export',
     normalOnly: true,
@@ -153,8 +274,6 @@ const SCREENS: Screen[] = [
       await page.locator('#view-report', { hasText: 'Headline' }).waitFor();
     },
   },
-  { name: 'features', state: 'features' },
-  { name: 'features-empty', state: 'blitframe', reach: go('#tab-features') },
 ];
 
 const SIZES = [
@@ -263,7 +382,7 @@ function inspect(): Problem[] {
   }
 
   // Menus and notices float over the screen on purpose: only controls on the same layer may not overlap.
-  const floating = (e: Element) => !!e.closest('.menu, .notice');
+  const floating = (e: Element) => !!e.closest('.menu, .notice, .dialog-backdrop');
   const solid = controls.filter((e) => !e.matches('input[type="checkbox"]'));
   for (let i = 0; i < solid.length; i++) {
     for (let j = i + 1; j < solid.length; j++) {
@@ -280,7 +399,10 @@ function inspect(): Problem[] {
   }
 
   // One lime button at most on a screen, and the bars that hold a screen's actions stay in view.
-  const primaries = all.filter((e) => e.matches('button.primary') && shownArea(e));
+  // The chat's Send is lime too, as in the mock: it is the chat's own action, beside the screen's main one.
+  // A dialog covers the screen, so only its own main button counts; a split button's arrow is half of the button beside it.
+  const modal = document.querySelector('.dialog-backdrop');
+  const primaries = all.filter((e) => e.matches('button.primary:not(.split-more)') && shownArea(e) && (!modal || modal.contains(e)));
   if (primaries.length > 1) problems.push({ kind: 'more than one main button', what: primaries.map(describe).join(' / ') });
   for (const bar of all.filter((e) => e.matches('.toolbar, .footer, .import-foot, .vbar'))) {
     const r = bar.getBoundingClientRect();

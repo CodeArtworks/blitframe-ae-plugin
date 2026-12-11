@@ -12,7 +12,18 @@ import {
   exporterTemporaryFolder,
   loadExporter,
 } from './exporter';
-import { compositions, exportCheck, hostVersion, installedFonts, openComposition, removeImport, saveProject, selectLayer } from './project';
+import {
+  compositions,
+  exportCheck,
+  hostVersion,
+  installedFonts,
+  openComposition,
+  previewFrame,
+  removeImport,
+  replaceComposition,
+  saveProject,
+  selectLayer,
+} from './project';
 import { selectedProperties } from './selection';
 
 function importProject(payload: ImportPayload): ImportResult {
@@ -38,11 +49,13 @@ function importProject(payload: ImportPayload): ImportResult {
 const functions = {
   compositions: compositions,
   openComposition: openComposition,
+  previewFrame: previewFrame,
   selectLayer: selectLayer,
   installedFonts: installedFonts,
   exportCheck: exportCheck,
   saveProject: saveProject,
   removeImport: removeImport,
+  replaceComposition: replaceComposition,
   hostVersion: hostVersion,
   importProject: importProject,
   selectedProperties: selectedProperties,

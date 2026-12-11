@@ -1,4 +1,6 @@
 import type { UpdateInfo } from '../core/update';
+import type { AgentInfo } from '../core/agent/detect';
+import type { AgentEvent, AgentModel, RunHandle, RunRequest } from '../core/agent/run';
 import { createContext, useContext } from 'react';
 import type {
   CompositionInfo,
@@ -17,7 +19,7 @@ import type { History } from '../core/history';
 import type { ProjectCheck, ProjectCheckFailure } from '../core/project/reader';
 import type { FetchProgress } from '../core/blitframe/fetch';
 import type { PublishProgress, PublishTarget, Published } from '../core/blitframe/publish';
-import type { Page, Project, Variation, Version } from '../core/blitframe/types';
+import type { Page, Project, Render, Usage, Variation, Version } from '../core/blitframe/types';
 import type { KeyValueStore } from '../core/store';
 
 // Everything the screens use, behind one object: in After Effects it is built from CEP and the panel's Node (platform/cep.ts), in a
@@ -31,8 +33,11 @@ export interface HostApi {
   exportCheck(id: number): Promise<ExportCheck>;
   saveProject(): Promise<boolean>;
   removeImport(folderId: number): Promise<boolean>;
+  replaceComposition(oldId: number, newId: number, oldFolderId: number | null): Promise<boolean>;
   importProject(payload: ImportPayload): Promise<ImportResult>;
   selectedProperties(): Promise<SelectedProperty[]>;
+  // A PNG data URL of the composition's current frame, or null when After Effects could not draw it.
+  previewFrame(id: number, time?: number): Promise<string | null>;
 }
 
 export interface ExporterApi {
@@ -57,16 +62,33 @@ export interface ConnectionApi {
 
 export interface BlitframeService {
   listProjects(query: { q?: string; before?: string | null }, signal?: AbortSignal): Promise<Page<Project>>;
+  createProject(name: string): Promise<Project>;
+  getProject(projectId: string, signal?: AbortSignal): Promise<Project>;
+  renameProject(projectId: string, name: string): Promise<Project>;
+  // A new ad that starts from the version's files, without its history.
+  copyProject(name: string, fromVersionId: string): Promise<Project>;
+  // Refused with 409 renders_active while one of its videos renders.
+  deleteProject(projectId: string): Promise<void>;
+  // A new newest version with the old one's files; nothing is lost.
+  restoreVersion(projectId: string, variation: string, versionId: string, message: string): Promise<Version>;
   listVariations(projectId: string, signal?: AbortSignal): Promise<Variation[]>;
   listVersions(projectId: string, variation: string, signal?: AbortSignal): Promise<Version[]>;
+  usage(signal?: AbortSignal): Promise<Usage>;
   publish(
     jsonPath: string,
     target: PublishTarget,
     options: { fontLicenseAccepted: boolean; signal?: AbortSignal; onProgress?: (p: PublishProgress) => void },
   ): Promise<Published>;
   fetch(versionId: string, target: string, options: { signal?: AbortSignal; onProgress?: (p: FetchProgress) => void }): Promise<string>;
+  // The project's renders, newest first.
+  listRenders(projectId: string, signal?: AbortSignal): Promise<Render[]>;
+  render(versionId: string): Promise<Render>;
+  // Answers when the render finishes or after about 20 seconds, whichever is first.
+  waitRender(renderId: string, signal?: AbortSignal): Promise<Render>;
   projectUrl(projectId: string): string;
   consoleUrl: string;
+  // A file the agent can put in an ad: Blitframe keeps it for an hour, for one edit.
+  uploadFile(path: string): Promise<string>;
 }
 
 export interface FileService {
@@ -103,6 +125,7 @@ export interface Services {
   store: KeyValueStore;
   chooseFolder(title: string, start?: string): string | null;
   chooseFile(title: string, start?: string, types?: string[]): string | null;
+  chooseFiles(title: string): string[];
   chooseSaveFile(title: string, folder: string, name: string): string | null;
   openFolder(path: string): void;
   openUrl(url: string): void;
@@ -112,6 +135,11 @@ export interface Services {
   siteUrl: string;
   helpUrl: string;
   checkUpdate(): Promise<UpdateInfo | null>;
+  agents(): Promise<AgentInfo[]>;
+  agentSignIn(agent: AgentInfo): void;
+  agentModels(agent: AgentInfo): Promise<AgentModel[]>;
+  // Runs one chat turn with the agent, serving it the tools for as long as the turn lasts.
+  runAgent(request: Omit<RunRequest, 'mcpUrl'>, onEvent: (e: AgentEvent) => void): RunHandle;
   // Development builds only: raw ExtendScript for the corpus runner (devJobs.ts).
   devEval?: (script: string) => Promise<string>;
 }

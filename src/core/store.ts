@@ -2,6 +2,7 @@
 export interface KeyValueStore {
   get<T>(key: string, fallback: T): T;
   set(key: string, value: unknown): void;
+  removeAll(prefix: string): void;
 }
 
 export function localStore(storage: Storage | undefined, prefix = 'bf.'): KeyValueStore {
@@ -21,6 +22,11 @@ export function localStore(storage: Storage | undefined, prefix = 'bf.'): KeyVal
         // storage is a convenience; the panel works without it
       }
     },
+    removeAll(start: string) {
+      if (!storage) return;
+      const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i)).filter((k): k is string => !!k?.startsWith(prefix + start));
+      keys.forEach((k) => storage.removeItem(k));
+    },
   };
 }
 
@@ -33,6 +39,9 @@ export function memoryStore(initial: Record<string, unknown> = {}): KeyValueStor
     },
     set(key: string, value: unknown) {
       values.set(key, JSON.stringify(value));
+    },
+    removeAll(start: string) {
+      for (const k of [...values.keys()]) if (k.startsWith(start)) values.delete(k);
     },
   };
 }

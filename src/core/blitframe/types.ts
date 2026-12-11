@@ -13,6 +13,8 @@ export interface Project {
   renderable: boolean | null;
   copiedFromVersionId: string | null;
   thumbnailUrl?: string | null;
+  width?: number | null;
+  height?: number | null;
 }
 
 export interface Variation {
@@ -25,6 +27,7 @@ export interface Version {
   id: string;
   projectId: string;
   parentVersionId: string | null;
+  textFittingBaselineVersionId?: string | null;
   number: number;
   message: string;
   createdAt: string;
@@ -33,6 +36,13 @@ export interface Version {
   problems: string[];
   warnings: string[];
   name: string | null;
+}
+
+// The workspace's plan and its limits (GET /v1/usage); a null limit is no limit.
+export interface Usage {
+  plan: string;
+  unlimited: boolean;
+  limits: { maxProjectBytes: number | null };
 }
 
 export type UploadStatus = 'open' | 'processing' | 'ready' | 'failed';
@@ -69,6 +79,18 @@ export interface ZipImport {
   error: ApiErrorBody | null;
   createdAt: string;
   finishedAt: string | null;
+}
+
+export type RenderStatus = 'queued' | 'rendering' | 'succeeded' | 'failed' | 'cancelled';
+
+export interface Render {
+  id: string;
+  versionId: string | null;
+  format: 'mp4' | 'hls' | 'frames';
+  status: RenderStatus;
+  error: ApiErrorBody | null;
+  createdAt: string;
+  output: { mp4Url: string | null; posterUrl: string | null; expiresAt: string } | null;
 }
 
 export type VersionExportStatus = 'queued' | 'building' | 'ready' | 'failed';

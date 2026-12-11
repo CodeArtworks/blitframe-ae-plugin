@@ -1,0 +1,313 @@
+import { useSyncExternalStore } from 'react';
+import type { AgentId } from '../../core/agent/detect';
+import type { AgentEvent, RunHandle } from '../../core/agent/run';
+import type { Services } from '../services';
+
+export interface AdRef {
+  projectId: string;
+  name: string;
+  variation: string;
+}
+
+export interface MadeVersion {
+  id: string;
+  number: number;
+  message: string;
+}
+
+export interface Step {
+  id: string;
+  name: string;
+  state: 'running' | 'done' | 'failed';
+  detail: string;
+}
+
+export type Message =
+  | { role: 'user'; text: string; files?: string[] }
+  | { role: 'agent'; text: string }
+  | { role: 'steps'; steps: Step[] }
+  | { role: 'error'; text: string }
+  | { role: 'version'; version: MadeVersion };
+
+export interface Chat {
+  messages: Message[];
+  sessions: Partial<Record<AgentId, string>>;
+  // Set while a turn runs; still set when the panel opens again means After Effects closed during the turn.
+  running?: boolean;
+  startedAt?: number;
+}
+
+// What the person sees of a message: the agent also gets where its attached files are.
+export interface Shown {
+  text: string;
+  files: string[];
+}
+
+// A message written while the agent works, sent when the turn ends or sooner on request.
+export interface Queued {
+  id: string;
+  shown: Shown;
+  request: TurnRequest;
+}
+
+export interface ChatEntry {
+  id: string;
+  title: string;
+  at: number;
+}
+
+export type TurnRequest = Parameters<Services['runAgent']>[0];
+
+const EMPTY: Chat = { messages: [], sessions: {} };
+// Chats are kept in the panel's storage, which also holds the links between compositions and ads; a tool's full answer is not kept.
+const MAX_DETAIL = 2000;
+
+export const adKeyOf = (workspaceId: string, ad: { projectId: string; variation: string }) => workspaceId + '/' + ad.projectId + '/' + ad.variation;
+
+// Every chat with the agent, for every ad, kept here and not in the screen that started a turn: leaving an ad, opening another or
+// switching tabs keeps a turn running. Only Stop, or closing After Effects, ends one.
+export class Chats {
+  private cache = new Map<string, Chat>();
+  private gone = new Set<string>();
+  private runs = new Map<string, { handle: RunHandle; ad: AdRef; started: boolean }>();
+  // A queued message gets the ad's instructions as they are when it goes, not as they were when it was written.
+  private queues = new Map<string, { item: Queued; ad: AdRef; before: () => Promise<number>; instructions: () => string }[]>();
+  private listeners = new Set<() => void>();
+  private version = 0;
+  private queuedCount = 0;
+
+  constructor(
+    private readonly services: Services,
+    // Called when a turn ends with the versions it made, or null to read the ad's newest one.
+    private readonly ended: (ad: AdRef, made: MadeVersion[] | null, before: number) => Promise<MadeVersion | null>,
+  ) {}
+
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+
+  snapshot = () => this.version;
+
+  private emit() {
+    this.version += 1;
+    this.listeners.forEach((fn) => fn());
+  }
+
+  list(adKey: string): ChatEntry[] {
+    return this.services.store.get<ChatEntry[] | null>('chats.' + adKey, null) ?? [];
+  }
+
+  get(key: string): Chat {
+    const known = this.cache.get(key);
+    if (known) return known;
+    const chat = this.services.store.get<Chat | null>('chat.' + key, null) ?? EMPTY;
+    this.cache.set(key, chat);
+    return chat;
+  }
+
+  private isGone(key: string): boolean {
+    return [...this.gone].some((p) => key.startsWith(p));
+  }
+
+  private set(key: string, chat: Chat) {
+    if (this.isGone(key)) return;
+    this.cache.set(key, chat);
+    this.services.store.set('chat.' + key, chat);
+    this.emit();
+  }
+
+  running(key: string): boolean {
+    return this.runs.has(key);
+  }
+
+  // Ads with a turn running, by their key.
+  working(): Map<string, AdRef> {
+    const ads = new Map<string, AdRef>();
+    for (const [key, run] of this.runs) ads.set(key.slice(0, key.lastIndexOf('/')), run.ad);
+    return ads;
+  }
+
+  cutOff(key: string): boolean {
+    return !!this.get(key).running && !this.runs.has(key);
+  }
+
+  stop(key: string) {
+    this.queues.delete(key);
+    this.runs.get(key)?.handle.cancel();
+    this.emit();
+  }
+
+  queued(key: string): Queued[] {
+    return (this.queues.get(key) ?? []).map((q) => q.item);
+  }
+
+  enqueue(key: string, ad: AdRef, message: Omit<Queued, 'id'>, before: () => Promise<number>, instructions: () => string) {
+    const item = { ...message, id: String(++this.queuedCount) };
+    this.queues.set(key, [...(this.queues.get(key) ?? []), { item, ad, before, instructions }]);
+    this.emit();
+  }
+
+  unqueue(key: string, id: string) {
+    this.queues.set(
+      key,
+      (this.queues.get(key) ?? []).filter((q) => q.item.id !== id),
+    );
+    this.emit();
+  }
+
+  // Claude reads it at its next step; Codex can't take a message mid-turn, so its turn stops and the message goes next. Until the
+  // agent has said anything, stopping it would lose the message it was given, so the new one goes first in line instead.
+  sendNow(key: string, id: string) {
+    const queue = this.queues.get(key) ?? [];
+    const entry = queue.find((q) => q.item.id === id);
+    const run = this.runs.get(key);
+    if (!entry || !run) return;
+    if (run.started && run.handle.steer?.(entry.item.request.prompt)) {
+      this.unqueue(key, id);
+      this.set(key, { ...this.get(key), messages: [...this.get(key).messages, { role: 'user', ...entry.item.shown }] });
+      return;
+    }
+    this.queues.set(key, [entry, ...queue.filter((q) => q !== entry)]);
+    if (run.started) run.handle.cancel();
+    else this.emit();
+  }
+
+  stopAd(projectId: string) {
+    for (const [key, run] of this.runs)
+      if (run.ad.projectId === projectId) {
+        this.queues.delete(key);
+        run.handle.cancel();
+      }
+    for (const [key, queue] of this.queues) if (queue.some((q) => q.ad.projectId === projectId)) this.queues.delete(key);
+  }
+
+  // A deleted project's chats go with it, in every variation; a turn it stopped writes nothing after.
+  forget(prefix: string) {
+    this.gone.add(prefix);
+    for (const key of [...this.cache.keys()]) if (key.startsWith(prefix)) this.cache.delete(key);
+    for (const kind of ['chat.', 'chats.', 'chat.last.']) this.services.store.removeAll(kind + prefix);
+  }
+
+  async send(key: string, ad: AdRef, request: TurnRequest, before: () => Promise<number>, shown: Shown = { text: request.prompt, files: [] }) {
+    if (this.runs.has(key) || this.isGone(key)) return;
+    const adKey = key.slice(0, key.lastIndexOf('/'));
+    const title = shown.text.split('\n')[0].slice(0, 80);
+    const entries = this.list(adKey);
+    const id = key.slice(adKey.length + 1);
+    this.services.store.set(
+      'chats.' + adKey,
+      entries.some((e) => e.id === id)
+        ? entries.map((e) => (e.id === id ? { ...e, title: e.title || title, at: Date.now() } : e))
+        : [{ id, title, at: Date.now() }, ...entries],
+    );
+    const update = (fn: (c: Chat) => Chat) => this.set(key, fn(this.get(key)));
+    update((c) => ({ ...c, running: true, startedAt: Date.now(), messages: [...c.messages, { role: 'user', ...shown }] }));
+    const pending: AbortController = new AbortController();
+    this.runs.set(key, { handle: { done: Promise.resolve(), cancel: () => pending.abort() }, ad, started: false });
+    this.emit();
+    const start = await before().catch(() => 0);
+    if (pending.signal.aborted) return this.finish(key, ad, null, start);
+    const edits = new Set<string>();
+    const made: MadeVersion[] = [];
+    let expired = false;
+    let failed = false;
+    let resumed = false;
+    const onEvent = (e: AgentEvent) => {
+      const run = this.runs.get(key);
+      if (run) run.started = true;
+      if (e.kind === 'session') {
+        resumed = true;
+        update((c) => ({ ...c, sessions: { ...c.sessions, [request.agent]: e.id } }));
+      }
+      if (e.kind === 'text') update((c) => ({ ...c, messages: [...c.messages, { role: 'agent', text: e.text }] }));
+      if (e.kind === 'error') {
+        failed = true;
+        update((c) => ({ ...c, messages: [...c.messages, { role: 'error', text: e.message }] }));
+      }
+      if (e.kind === 'tool') {
+        if (/edit_project$/.test(e.name)) edits.add(e.id);
+        const step: Step = { id: e.id, name: e.name, state: 'running', detail: '' };
+        update((c) => {
+          const last = c.messages[c.messages.length - 1];
+          return last?.role === 'steps'
+            ? { ...c, messages: [...c.messages.slice(0, -1), { role: 'steps', steps: [...last.steps, step] }] }
+            : { ...c, messages: [...c.messages, { role: 'steps', steps: [step] }] };
+        });
+      }
+      if (e.kind === 'toolDone') {
+        if (!e.ok && !expired && /\b401\b\W*unauthori[sz]ed|invalid_token|rejected the Authorization/i.test(e.text)) {
+          expired = true;
+          update((c) => ({
+            ...c,
+            messages: [
+              ...c.messages,
+              { role: 'error', text: 'Blitframe signed the panel out, so the agent could not save. Sign in again, then send again.' },
+            ],
+          }));
+        }
+        const version = e.ok && edits.has(e.id) ? versionIn(e.text) : null;
+        if (version) made.push(version);
+        // Codex numbers its items afresh in every turn, so only this turn's newest step with the id is the one that finished.
+        update((c) => {
+          let at = c.messages.length - 1;
+          while (
+            at >= 0 &&
+            !(c.messages[at].role === 'steps' && (c.messages[at] as Extract<Message, { role: 'steps' }>).steps.some((s) => s.id === e.id))
+          )
+            at--;
+          if (at < 0) return c;
+          const m = c.messages[at] as Extract<Message, { role: 'steps' }>;
+          const steps = m.steps.map((s) =>
+            s.id === e.id ? { ...s, state: e.ok ? ('done' as const) : ('failed' as const), detail: e.text.slice(0, MAX_DETAIL) } : s,
+          );
+          return { ...c, messages: c.messages.map((x, i) => (i === at ? { role: 'steps', steps } : x)) };
+        });
+      }
+    };
+    const handle = this.services.runAgent(request, onEvent);
+    this.runs.set(key, { handle, ad, started: this.runs.get(key)?.started ?? false });
+    this.emit();
+    await handle.done.catch(() => undefined);
+    // A conversation the agent can no longer resume (another folder, or cleaned up) would fail every turn after; the next starts anew.
+    if (failed && request.session && !resumed) {
+      const c = this.get(key);
+      const sessions = { ...c.sessions };
+      delete sessions[request.agent];
+      this.set(key, { ...c, sessions });
+    }
+    // An edit whose answer could not be read still made a version; the ad's newest one stands for it.
+    await this.finish(key, ad, edits.size > made.length ? null : made, start);
+  }
+
+  private async finish(key: string, ad: AdRef, made: MadeVersion[] | null, before: number) {
+    this.runs.delete(key);
+    this.set(key, { ...this.get(key), running: false });
+    const shown = await this.ended(ad, made, before).catch(() => null);
+    if (shown) this.set(key, { ...this.get(key), messages: [...this.get(key).messages, { role: 'version', version: shown }] });
+    const next = this.queues.get(key)?.shift();
+    if (!next || this.isGone(key)) return;
+    if (this.runs.has(key)) {
+      this.queues.get(key)?.unshift(next);
+      return;
+    }
+    const request = { ...next.item.request, instructions: next.instructions(), session: this.get(key).sessions[next.item.request.agent] ?? null };
+    void this.send(key, next.ad, request, next.before, next.item.shown);
+  }
+}
+
+function versionIn(text: string): MadeVersion | null {
+  try {
+    const v = JSON.parse(text) as { id?: unknown; number?: unknown; message?: unknown };
+    if (typeof v.id === 'string' && typeof v.number === 'number') return { id: v.id, number: v.number, message: String(v.message ?? '') };
+  } catch {
+    // not JSON: read the fields below
+  }
+  const id = /"id"\s*:\s*"([^"]+)"/.exec(text)?.[1];
+  const number = /"number"\s*:\s*(\d+)/.exec(text)?.[1];
+  return id && number ? { id, number: Number(number), message: /"message"\s*:\s*"([^"]*)"/.exec(text)?.[1] ?? '' } : null;
+}
+
+export function useChats(chats: Chats): number {
+  return useSyncExternalStore(chats.subscribe, chats.snapshot);
+}
