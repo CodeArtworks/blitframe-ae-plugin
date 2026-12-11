@@ -13,13 +13,13 @@ import type {
   SelectedProperty,
 } from '../shared/bridge';
 import type { ConnectionState } from '../core/auth/session';
-import type { ExportProgress, ExportResult, FontsQuestion } from '../core/exporter/session';
+import type { ExportProgress, ExportResult, FontsQuestion, LocalFont } from '../core/exporter/session';
 import type { PackageFile } from '../core/files/package';
 import type { History } from '../core/history';
 import type { ProjectCheck, ProjectCheckFailure } from '../core/project/reader';
 import type { FetchProgress } from '../core/blitframe/fetch';
 import type { CompositionCheck } from '../core/blitframe/types';
-import type { PublishProgress, PublishTarget, Published } from '../core/blitframe/publish';
+import type { FontFile, PublishProgress, PublishTarget, Published } from '../core/blitframe/publish';
 import type { Page, Project, Render, Usage, Variation, Version } from '../core/blitframe/types';
 import type { KeyValueStore } from '../core/store';
 
@@ -75,11 +75,11 @@ export interface BlitframeService {
   listVariations(projectId: string, signal?: AbortSignal): Promise<Variation[]>;
   listVersions(projectId: string, variation: string, signal?: AbortSignal): Promise<Version[]>;
   usage(signal?: AbortSignal): Promise<Usage>;
-  check(jsonPath: string, signal?: AbortSignal): Promise<CompositionCheck>;
+  check(jsonPath: string, fonts: LocalFont[], signal?: AbortSignal): Promise<{ check: CompositionCheck; fonts: FontFile[] }>;
   publish(
     jsonPath: string,
     target: PublishTarget,
-    options: { fontLicenseAccepted: boolean; signal?: AbortSignal; onProgress?: (p: PublishProgress) => void },
+    options: { fontLicenseAccepted: boolean; fonts?: FontFile[]; signal?: AbortSignal; onProgress?: (p: PublishProgress) => void },
   ): Promise<Published>;
   fetch(versionId: string, target: string, options: { signal?: AbortSignal; onProgress?: (p: FetchProgress) => void }): Promise<string>;
   // The project's renders, newest first.

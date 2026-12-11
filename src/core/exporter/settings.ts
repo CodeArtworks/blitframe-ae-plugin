@@ -72,6 +72,8 @@ export function exportSettings(comp: { width?: number; height?: number }, saved?
   }
   settings.should_compress = false;
   settings.original_assets = true;
+  // Blitframe gives the engine each font's file itself, so a font inlined into data.json only makes the file bigger.
+  settings.inlineFonts = false;
   settings.compression_rate = Number(settings.compression_rate);
   return settings;
 }

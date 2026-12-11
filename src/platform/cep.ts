@@ -194,7 +194,7 @@ export async function createCepServices(): Promise<Services> {
       listRenders: async (projectId, signal) => (await api.listRenders(projectId, signal)).items,
       render: (versionId) => api.createRender(versionId, node.crypto.randomUUID()),
       waitRender: (renderId, signal) => api.getRender(renderId, 20, signal),
-      check: (jsonPath, signal) => checkComposition({ node, api }, jsonPath, signal),
+      check: (jsonPath, fonts, signal) => checkComposition({ node, api }, jsonPath, fonts, signal),
       publish: (jsonPath, target, options) => publish({ node, zip, http, api }, jsonPath, target, options),
       fetch: (versionId, target, options) => fetchVersion({ node, zip, api }, versionId, target, options),
       projectUrl: (projectId) => projectUrl(service, projectId),

@@ -34,8 +34,15 @@ describe('images', () => {
 });
 
 describe('export settings', () => {
-  it('are Bodymovin screen defaults with the saved ones on top, never compressing and always copying assets', () => {
-    const settings = exportSettings(COMP, { hiddens: true, should_compress: true, original_assets: false, audio: { bitrate: 'b' } });
+  it('are Bodymovin screen defaults with the saved ones on top, never compressing, always copying assets and never inlining fonts', () => {
+    const settings = exportSettings(COMP, {
+      hiddens: true,
+      should_compress: true,
+      original_assets: false,
+      inlineFonts: true,
+      audio: { bitrate: 'b' },
+    });
+    expect(settings.inlineFonts).toBe(false);
     expect(settings.export_mode).toBe('standard');
     expect(settings.glyphs).toBe(true);
     expect(settings.hiddens).toBe(true);
@@ -130,7 +137,13 @@ describe('export session', () => {
     expect(render).toMatchObject({ id: 7, uid: 'bf-7', absoluteURI: out.replace(/\\/g, '/') });
 
     fake.emit('bm:render:update', { message: 'Exporting images', progress: 0.5 });
-    fake.emit('bm:render:fonts', { fonts: JSON.stringify([{ name: 'Inter-Bold', family: 'Inter', style: 'Bold' }]), bundleFonts: false });
+    fake.emit('bm:render:fonts', {
+      fonts: JSON.stringify([
+        { name: 'Inter-Bold', family: 'Inter', style: 'Bold', originalLocation: 'C:/Fonts/Inter-Bold.ttf' },
+        { name: 'Cloud-Sans', family: 'Cloud', style: 'Sans' },
+      ]),
+      bundleFonts: false,
+    });
     fake.emit('bm:image:process', { path: 'x.png', assetType: 'image' });
     fake.emit('bm:expression:process', { text: 'wiggle(2, 30)', id: 'e1' });
     fake.emit('bm:alert', { message: 'Layer 4 has no source.<br />Check it.' });
@@ -147,7 +160,9 @@ describe('export session', () => {
     expect(progress).toContain(0.5);
     expect(fake.calls.find((c) => c.name === 'fonts')!.args[0]).toEqual([
       { origin: 0, fPath: '', fClass: '', fFamily: 'Inter', fWeight: '', fStyle: 'Bold', fName: 'Inter-Bold' },
+      { origin: 0, fPath: '', fClass: '', fFamily: 'Cloud', fWeight: '', fStyle: 'Sans', fName: 'Cloud-Sans' },
     ]);
+    expect(result.fonts).toEqual([{ name: 'Inter-Bold', family: 'Inter', style: 'Bold', path: 'C:/Fonts/Inter-Bold.ttf' }]);
     expect(fake.calls.find((c) => c.name === 'asset')!.args).toEqual([false, false, null]);
     const expression = fake.calls.find((c) => c.name === 'expression')!;
     expect((expression.args[0] as { text: string }).text).toContain('$bm_rt');

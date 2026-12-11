@@ -187,7 +187,12 @@ async function fakeBlitframe(options: { partSize?: number; expireFirstPart?: boo
       return;
     }
     if (p === '/v1/compositions/check' && req.method === 'POST') {
-      json(res, 200, { renderable: false, problems: ['p'], warnings: ['w'], composition: null });
+      const files: string[] = JSON.parse(req.body.toString()).files;
+      const missing = [
+        { name: 'Brand-Bold', family: 'Brand', style: 'Bold', path: 'fonts/Brand-Bold.ttf' },
+        { name: 'Gone', family: 'Gone', style: 'Regular', path: 'fonts/Gone-Regular.ttf' },
+      ].filter((f) => !files.includes('fonts/Brand-Bold.otf') || f.name !== 'Brand-Bold');
+      json(res, 200, { renderable: false, problems: ['p'], warnings: ['w'], composition: null, missingFonts: missing });
       return;
     }
     if (p === '/v1/projects' && req.method === 'GET') {
@@ -317,11 +322,19 @@ describe('publish', () => {
     expect(published.version.number).toBe(2);
   });
 
-  it('asks before sending font files', async () => {
+  it('leaves out a fonts folder an earlier export left beside data.json', async () => {
     const fake = await fakeBlitframe();
-    await expect(
-      publish({ node, zip, http, api: fake.api() }, exportFolder(true), { kind: 'new', name: 'Sale' }, { fontLicenseAccepted: false }),
-    ).rejects.toBeInstanceOf(FontLicenseRequired);
+    await publish({ node, zip, http, api: fake.api() }, exportFolder(true), { kind: 'new', name: 'Sale' }, { fontLicenseAccepted: false });
+    const entries: string[] = [];
+    const zipFile = path.join(tempDir(), 'stale.zip');
+    fs.writeFileSync(zipFile, fake.uploaded()!);
+    await new Promise<void>((resolve) =>
+      zip.yauzl.open(zipFile, { lazyEntries: false }, (_err, z) => {
+        z!.on('entry', (e) => entries.push(e.fileName));
+        z!.on('end', () => resolve());
+      }),
+    );
+    expect(entries.sort()).toEqual(['data.json', 'images/img_0.png', 'version.blitframe']);
   });
 });
 
@@ -329,13 +342,91 @@ describe('check', () => {
   it('sends data.json with the paths of the files beside it, and uploads nothing', async () => {
     const fake = await fakeBlitframe();
 
-    const check = await checkComposition({ node, api: fake.api() }, exportFolder(true));
+    const { check, fonts } = await checkComposition({ node, api: fake.api() }, exportFolder(true), []);
 
     expect(check).toMatchObject({ renderable: false, problems: ['p'], warnings: ['w'] });
+    expect(fonts).toEqual([]);
     const sent = fake.server.requests.filter((r) => r.url === '/v1/compositions/check');
     expect(sent).toHaveLength(1);
-    expect(JSON.parse(sent[0].body.toString())).toEqual({ content: '{"nm":"Sale","layers":[]}', files: ['images/img_0.png', 'fonts/Inter.ttf'] });
+    expect(JSON.parse(sent[0].body.toString())).toEqual({ content: '{"nm":"Sale","layers":[]}', files: ['images/img_0.png'] });
     expect(fake.server.requests.some((r) => r.url.startsWith('/v1/uploads') || r.url.startsWith('/storage'))).toBe(false);
+  });
+
+  it('sends along the fonts Blitframe lacks that this computer has, under the names Blitframe gives them', async () => {
+    const fake = await fakeBlitframe();
+    const brand = path.join(tempDir(), 'brand.OTF');
+    fs.writeFileSync(brand, 'font');
+    const other = path.join(tempDir(), 'black.otf');
+    fs.writeFileSync(other, 'other font');
+    const local = [
+      { name: 'Brand-Bold', family: 'Brand', style: 'Black', path: other },
+      { name: 'Brand-Bold', family: 'Brand', style: 'Bold', path: brand },
+      { name: 'Inter-Regular', family: 'Inter', style: 'Regular', path: brand },
+    ];
+
+    const { check, fonts } = await checkComposition({ node, api: fake.api() }, exportFolder(), local);
+
+    expect(fonts).toEqual([{ name: 'Brand-Bold', label: 'Brand Bold', full: brand, rel: 'fonts/Brand-Bold.otf', size: 4 }]);
+    expect(check.missingFonts.map((f) => f.name)).toEqual(['Gone']);
+    const sent = fake.server.requests.filter((r) => r.url === '/v1/compositions/check').map((r) => JSON.parse(r.body.toString()).files);
+    expect(sent).toEqual([['images/img_0.png'], ['images/img_0.png', 'fonts/Brand-Bold.otf']]);
+  });
+
+  it('still answers when a font file After Effects named is gone', async () => {
+    const fake = await fakeBlitframe();
+    const local = [{ name: 'Brand-Bold', family: 'Brand', style: 'Bold', path: path.join(tempDir(), 'uninstalled.otf') }];
+
+    const { check, fonts } = await checkComposition({ node, api: fake.api() }, exportFolder(), local);
+
+    expect(fonts).toEqual([]);
+    expect(check.missingFonts.map((f) => f.name)).toEqual(['Brand-Bold', 'Gone']);
+  });
+
+  it('keeps the first answer, without fonts, when the second check fails or the server names no missing fonts', async () => {
+    const brand = path.join(tempDir(), 'brand.otf');
+    fs.writeFileSync(brand, 'font');
+    const local = [{ name: 'Brand-Bold', family: 'Brand', style: 'Bold', path: brand }];
+    const missing = [{ name: 'Brand-Bold', family: 'Brand', style: 'Bold', path: 'fonts/Brand-Bold.ttf' }];
+    let calls = 0;
+    const failsSecond = {
+      checkComposition: async () => {
+        calls += 1;
+        if (calls > 1) throw new Error('Blitframe could not be reached.');
+        return { renderable: false, problems: ['font'], warnings: [], missingFonts: missing };
+      },
+    } as unknown as BlitframeApi;
+    const older = {
+      checkComposition: async () => ({ renderable: true, problems: [], warnings: [] }),
+    } as unknown as BlitframeApi;
+
+    const first = await checkComposition({ node, api: failsSecond }, exportFolder(), local);
+    const old = await checkComposition({ node, api: older }, exportFolder(), local);
+
+    expect(first).toEqual({ check: { renderable: false, problems: ['font'], warnings: [], missingFonts: missing }, fonts: [] });
+    expect(old.fonts).toEqual([]);
+  });
+
+  it('puts the fonts in the upload once the licence is accepted', async () => {
+    const fake = await fakeBlitframe();
+    const brand = path.join(tempDir(), 'brand.otf');
+    fs.writeFileSync(brand, 'font');
+    const fonts = [{ name: 'Brand-Bold', label: 'Brand Bold', full: brand, rel: 'fonts/Brand-Bold.otf', size: 4 }];
+
+    await expect(
+      publish({ node, zip, http, api: fake.api() }, exportFolder(), { kind: 'new', name: 'Sale' }, { fontLicenseAccepted: false, fonts }),
+    ).rejects.toBeInstanceOf(FontLicenseRequired);
+    await publish({ node, zip, http, api: fake.api() }, exportFolder(), { kind: 'new', name: 'Sale' }, { fontLicenseAccepted: true, fonts });
+
+    const entries: string[] = [];
+    const zipFile = path.join(tempDir(), 'fonts.zip');
+    fs.writeFileSync(zipFile, fake.uploaded()!);
+    await new Promise<void>((resolve) =>
+      zip.yauzl.open(zipFile, { lazyEntries: false }, (_err, z) => {
+        z!.on('entry', (e) => entries.push(e.fileName));
+        z!.on('end', () => resolve());
+      }),
+    );
+    expect(entries.sort()).toEqual(['data.json', 'fonts/Brand-Bold.otf', 'images/img_0.png', 'version.blitframe']);
   });
 });
 

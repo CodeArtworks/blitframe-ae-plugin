@@ -11,6 +11,8 @@ import { useServices } from '../services';
 
 export type Target = 'blitframe' | 'folder';
 
+export type ResendChoice = 'anyway' | 'withFonts' | 'withoutFonts';
+
 export interface RunItem {
   comp: CompositionInfo;
   jsonPath: string;
@@ -43,7 +45,7 @@ export function itemFindings(item: RunItem): Finding[] {
         ...verdict.warnings.map((message): Finding => ({ severity: 'warning', comp: item.comp.name, message })),
       ]
     : (item.result?.findings ?? []).map((f) => ({ comp: item.comp.name, ...f }));
-  if (item.error && item.fix !== 'check') out.push({ severity: 'error', comp: item.comp.name, message: item.error });
+  if (item.error && !item.fix) out.push({ severity: 'error', comp: item.comp.name, message: item.error });
   return out;
 }
 
@@ -63,9 +65,9 @@ export function ExportRun({
   onOpenReport,
 }: {
   run: Run;
-  fontLicense: boolean;
-  onFontLicense: (on: boolean) => void;
-  onResend: (index: number, anyway?: boolean) => void;
+  fontLicense: ReadonlySet<number>;
+  onFontLicense: (index: number, on: boolean) => void;
+  onResend: (index: number, choice?: ResendChoice) => void;
   onCancel: () => void;
   onDone: () => void;
   onOpenReport: (path: string) => void;
@@ -81,7 +83,8 @@ export function ExportRun({
   const fraction = run.finished
     ? 1
     : (run.items.filter((i) => i.state !== 'waiting' && i.state !== 'running').length + (current?.fraction ?? 0)) / total;
-  const failed = run.items.filter((i) => i.state === 'failed').length;
+  const asking = run.items.filter((i) => i.state === 'failed' && i.fix === 'fonts').length;
+  const failed = run.items.filter((i) => i.state === 'failed').length - asking;
   const cancelled = run.items.some((i) => i.state === 'cancelled');
 
   const title = run.finished
@@ -100,6 +103,7 @@ export function ExportRun({
     ? [
         done ? plural(done, 'composition', 'compositions') + (toBlitframe ? ' sent' : ' exported') : '',
         failed ? failed + ' failed' : '',
+        asking ? asking + ' waiting for you' : '',
         skipped ? skipped + ' not exported' : '',
         run.seconds.toFixed(1) + ' s',
       ]
@@ -137,6 +141,8 @@ export function ExportRun({
                     <Icon name="spinner" className="spin" />
                   ) : item.state === 'done' ? (
                     <Icon name="ok" className={countBySeverity(itemFindings(item)).error ? 'state-warn' : 'state-ok'} />
+                  ) : item.state === 'failed' && item.fix === 'fonts' ? (
+                    <Icon name="circle" className="state-ask" />
                   ) : item.state === 'failed' ? (
                     <Icon name="error" className="state-error" />
                   ) : (
@@ -165,7 +171,8 @@ export function ExportRun({
                         {item.step}
                       </>
                     )}
-                    {item.state === 'failed' && (toBlitframe && item.result?.ok ? 'Exported, not sent' : 'Failed')}
+                    {item.state === 'failed' &&
+                      (item.fix === 'fonts' ? 'Waiting for you' : toBlitframe && item.result?.ok ? 'Exported, not sent' : 'Failed')}
                     {item.state === 'done' && (
                       <>
                         {[
@@ -198,19 +205,20 @@ export function ExportRun({
                 </div>
                 {item.state === 'failed' && (
                   <div className="run-fix">
-                    <p className="error-text">{item.error}</p>
-                    {item.fix === 'fonts' && run.finished && (
+                    <p className={item.fix === 'fonts' ? undefined : 'error-text'}>{item.error}</p>
+                    {item.fix === 'fonts' && run.finished && signedIn && (
                       <>
-                        <label className="check">
-                          <input type="checkbox" checked={fontLicense} onChange={(e) => onFontLicense(e.target.checked)} /> I may upload these fonts
-                          to Blitframe
+                        <label className="run-fix-line">
+                          <input type="checkbox" checked={fontLicense.has(index)} onChange={(e) => onFontLicense(index, e.target.checked)} />
+                          <span>I may upload these fonts to Blitframe</span>
                         </label>
-                        <button disabled={!fontLicense} onClick={() => onResend(index)}>
-                          Send again
+                        <button className="primary" disabled={!fontLicense.has(index)} onClick={() => onResend(index, 'withFonts')}>
+                          Send with fonts
                         </button>
+                        <button onClick={() => onResend(index, 'withoutFonts')}>Send without fonts</button>
                       </>
                     )}
-                    {item.fix === 'check' && run.finished && signedIn && <button onClick={() => onResend(index, true)}>Send anyway</button>}
+                    {item.fix === 'check' && run.finished && signedIn && <button onClick={() => onResend(index, 'anyway')}>Send anyway</button>}
                     {!item.fix && run.finished && toBlitframe && item.result?.ok && signedIn && (
                       <button onClick={() => onResend(index)}>Send again</button>
                     )}

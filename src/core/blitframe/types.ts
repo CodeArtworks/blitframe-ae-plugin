@@ -43,6 +43,7 @@ export interface CompositionCheck {
   renderable: boolean;
   problems: string[];
   warnings: string[];
+  missingFonts: { name: string; family: string; style: string; path: string }[];
 }
 
 // The workspace's plan and its limits (GET /v1/usage); a null limit is no limit.

@@ -779,20 +779,30 @@ $.__bodymovin.bm_sourceHelper = (function () {
             style: fontStyle,
         }
 
-        if (fontLocation && settingsHelper.shouldBundleFonts()) {
-            var file = new File(fontLocation)
-            if (file.exists) {
-                if (!settingsHelper.shouldInlineFonts()) {
-                    var fontFileName = 'font_' + fontCount++;
-                    var destinationFileData = bm_fileManager.createFile(fontFileName, ['raw','images']);
-                    var destinationFile = destinationFileData.file;
-                    file.copy(destinationFile.fsName);
-                    fontData.location = "images/" + fontFileName;
-                }
-                fontData.originalLocation = fontLocation;
+        var file = fontLocation ? new File(fontLocation) : null;
+        if (file && file.exists) {
+            fontData.originalLocation = fontLocation;
+            if (settingsHelper.shouldBundleFonts() && !settingsHelper.shouldInlineFonts()) {
+                var fontFileName = fontFileStem(fontFamily) + '-' + fontFileStem(fontStyle) + fontFileExtension(file.name);
+                var destinationFileData = bm_fileManager.createFile(fontFileName.replace(/%/g, '%25'), ['raw','fonts']);
+                file.copy(destinationFileData.file.fsName);
+                fontData.location = "fonts/" + fontFileName;
             }
         }
         fonts.push(fontData);
+    }
+
+    // Blitframe finds a project font by its file name: family, '-', style, without the characters .NET counts as whitespace, and '_' for
+    // control characters and those a file name cannot hold. createFile decodes the name it is given, so a '%' goes to it as '%25'.
+    function fontFileStem(name) {
+        return String(name)
+            .replace(/[\t\n\v\f\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/g, '')
+            .replace(/[\x00-\x1f\x7f-\x9f\/\\:*?"<>|]/g, '_');
+    }
+
+    function fontFileExtension(name) {
+        var dot = name.lastIndexOf('.');
+        return dot === -1 ? '' : name.substr(dot).toLowerCase();
     }
     
     function getFonts() {

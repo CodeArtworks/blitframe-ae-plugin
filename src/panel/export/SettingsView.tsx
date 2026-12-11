@@ -140,8 +140,7 @@ export function SettingsView({
       <div className="scroll">
         <div className="opt-list box">
           {opt('includeExtraChars', 'Replace characters with comps', 'Replaces characters with custom compositions from a folder')}
-          {opt('bundleFonts', 'Bundle fonts', 'If fonts are reachable on the file system, they are exported with the bundle')}
-          {on('bundleFonts') && <div className="sub">{opt('inlineFonts', 'Inline fonts', 'Puts the fonts inside data.json')}</div>}
+          {opt('bundleFonts', 'Bundle fonts', 'For exports to a folder. Uploads to Blitframe send the fonts Blitframe needs.')}
           {opt('hiddens', 'Hidden', 'Select if you need hidden layers to be exported')}
           {opt('guideds', 'Guides', 'Select if you need guide layers to be exported')}
           {opt('extraComps:active', 'Extra comps', 'Select if expressions point to other comps')}

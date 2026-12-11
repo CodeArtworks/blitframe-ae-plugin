@@ -26,6 +26,14 @@ export interface ExportProgress {
   message: string | null;
 }
 
+// A font the composition uses, with its file on this computer as After Effects knows it.
+export interface LocalFont {
+  name: string;
+  family: string;
+  style: string;
+  path: string;
+}
+
 export interface ExportResult {
   comp: CompositionInfo;
   jsonPath: string;
@@ -34,6 +42,7 @@ export interface ExportResult {
   seconds: number;
   findings: Finding[];
   files: PackageFile[];
+  fonts: LocalFont[];
   reportPath: string | null;
 }
 
@@ -44,6 +53,7 @@ interface Run {
   notes: Finding[];
   validation: any;
   reportPath: string | null;
+  fonts: LocalFont[];
   onProgress: (p: ExportProgress) => void;
   onFonts?: FontsQuestion;
   resolve: (r: ExportResult) => void;
@@ -72,6 +82,10 @@ export class ExporterSession {
       },
       'bm:render:fonts': async (data) => {
         const fonts = typeof data.fonts === 'string' ? JSON.parse(data.fonts) : (data.fonts ?? []);
+        if (this.run)
+          this.run.fonts = fonts
+            .filter((item: any) => item.originalLocation)
+            .map((item: any) => ({ name: item.name, family: item.family, style: item.style, path: String(item.originalLocation) }));
         const list: ExporterFont[] = fonts.map((item: any) => ({
           origin: 0,
           fPath: data.bundleFonts ? (item.location ?? '') : '',
@@ -149,7 +163,7 @@ export class ExporterSession {
       settings,
     };
     const done = new Promise<ExportResult>((resolve) => {
-      this.run = { comp, jsonPath, started: this.now(), notes: [], validation: null, reportPath: null, onProgress, onFonts, resolve };
+      this.run = { comp, jsonPath, started: this.now(), notes: [], validation: null, reportPath: null, fonts: [], onProgress, onFonts, resolve };
     });
     onProgress({ fraction: null, message: 'Reading the composition' });
     this.deps.host.exporterRender(compData).catch((err: Error) => {
@@ -170,7 +184,17 @@ export class ExporterSession {
   }
 
   private failure(comp: CompositionInfo, jsonPath: string, message: string): ExportResult {
-    return { comp, jsonPath, cancelled: false, ok: false, seconds: 0, findings: [{ severity: 'error', message }], files: [], reportPath: null };
+    return {
+      comp,
+      jsonPath,
+      cancelled: false,
+      ok: false,
+      seconds: 0,
+      findings: [{ severity: 'error', message }],
+      files: [],
+      fonts: [],
+      reportPath: null,
+    };
   }
 
   private async finish(cancelled: boolean, failed: boolean): Promise<void> {
@@ -201,6 +225,7 @@ export class ExporterSession {
       seconds: (this.now() - run.started) / 1000,
       findings,
       files: written ? packageFiles(this.deps.node, run.jsonPath) : [],
+      fonts: written ? run.fonts : [],
       reportPath: written ? run.reportPath : null,
     });
   }

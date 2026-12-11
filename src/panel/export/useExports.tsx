@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { CompositionInfo, CompositionList, ExporterFont } from '../../shared/bridge';
-import type { PublishTarget, Published } from '../../core/blitframe/publish';
+import type { FontFile, PublishTarget, Published } from '../../core/blitframe/publish';
 import { dialogFolder, fileOf, folderOf, jsonName } from '../../core/exporter/destination';
 import { formatSize, plural, safeName } from '../../core/format';
 import { totalSize } from '../../core/files/package';
@@ -10,7 +10,7 @@ import { compSettings, destinationFor, exportComposition, projectSettings } from
 import { errorMessage, isCancel, useConnection } from '../hooks';
 import { useServices } from '../services';
 import { useValidator, type ValidatorSent } from '../validator';
-import { ExportRun, itemFindings, type Run, type RunItem, type Target } from './ExportRun';
+import { ExportRun, itemFindings, type ResendChoice, type Run, type RunItem, type Target } from './ExportRun';
 import { FontsView } from './FontsView';
 
 interface SaveNotice {
@@ -61,11 +61,14 @@ export function useExports(
   const [run, setRun] = useState<Run | null>(null);
   const [notice, setNotice] = useState<SaveNotice | null>(null);
   const [clash, setClash] = useState<string | null>(null);
-  const [fontLicense, setFontLicense] = useState(false);
+  const [fontLicense, setFontLicense] = useState<ReadonlySet<number>>(new Set());
   const [fontsAsk, setFontsAsk] = useState<FontsAsk | null>(null);
   const fontEdits = useRef(new Map<string, ExporterFont>());
   const items = useRef<RunItem[]>([]);
   const sentAnyway = useRef(new Set<number>());
+  const withoutFonts = useRef(new Set<number>());
+  const askedFonts = useRef(new Map<number, FontFile[]>());
+  const allowedFonts = useRef(new Map<number, Set<string>>());
   const abort = useRef<AbortController | null>(null);
   const stop = useRef(false);
   const afterSave = useRef<{ target: Target; list: CompositionInfo[]; quiet: boolean; to: Link | null } | null>(null);
@@ -141,9 +144,15 @@ export function useExports(
   };
 
   // A send always adds the next version, whatever was added in Blitframe since: the others stay in the list.
-  // Once the person chooses Send anyway, later sends of that composition in this run skip Blitframe's check too.
-  const publish = async (index: number, signal: AbortSignal, anyway = false): Promise<void> => {
-    if (anyway) sentAnyway.current.add(index);
+  // Once the person chooses Send anyway, later sends of that composition in this run no longer stop at Blitframe's problems.
+  // The font licence covers only the fonts the question named for that composition: a font it did not name is asked about again.
+  const publish = async (index: number, signal: AbortSignal, choice?: ResendChoice): Promise<void> => {
+    if (choice === 'anyway' || choice === 'withoutFonts') sentAnyway.current.add(index);
+    if (choice === 'withoutFonts') withoutFonts.current.add(index);
+    if (choice === 'withFonts') {
+      allowedFonts.current.set(index, new Set((askedFonts.current.get(index) ?? []).map((f) => f.rel)));
+      setFontLicense((s) => new Set([...s].filter((i) => i !== index)));
+    }
     const item = items.current[index];
     const link = destination.current ?? linkFor(item.comp);
     const target: PublishTarget =
@@ -151,25 +160,32 @@ export function useExports(
         ? { kind: 'new', name: link.name }
         : { kind: 'existing', projectId: link.projectId, variation: link.variation, expectedHeadVersionId: null };
     update(index, { state: 'running', step: 'Checking your plan', fraction: null, error: null, fix: null });
-    const refused = await planRefuses(item.jsonPath, signal);
+    const refused = await planRefuses(item.jsonPath, 0, signal);
     if (refused) return update(index, { state: 'failed', error: refused });
-    if (!sentAnyway.current.has(index)) {
-      update(index, { step: 'Checking with Blitframe' });
-      // A check that cannot run lets the upload go ahead; Blitframe checks the version again when it takes it.
-      const check = await services.blitframe.check(item.jsonPath, signal).catch(() => null);
-      if (signal.aborted) return update(index, { state: 'cancelled', error: null });
-      update(index, { check });
-      if (check?.problems.length)
-        return update(index, {
-          state: 'failed',
-          fix: 'check',
-          error: "Blitframe can't render it as it is; the Validator says why. Fix it in After Effects, or send anyway.",
-        });
+    update(index, { step: 'Checking with Blitframe' });
+    // A check that cannot run lets the upload go ahead; Blitframe checks the version again when it takes it.
+    const checked = await services.blitframe.check(item.jsonPath, item.result?.fonts ?? [], signal).catch(() => null);
+    if (signal.aborted) return update(index, { state: 'cancelled', error: null });
+    update(index, { check: checked?.check ?? null });
+    if (checked?.check.problems.length && !sentAnyway.current.has(index))
+      return update(index, {
+        state: 'failed',
+        fix: 'check',
+        error: "Blitframe can't render it as it is; the Validator says why. Fix it in After Effects, or send anyway.",
+      });
+    const fonts = withoutFonts.current.has(index) ? [] : (checked?.fonts ?? []);
+    // The fonts count toward the project's size too, so with fonts the size is asked again.
+    if (fonts.length) {
+      update(index, { step: 'Checking your plan' });
+      const tooBig = await planRefuses(item.jsonPath, totalSize(fonts), signal);
+      if (tooBig) return update(index, { state: 'failed', error: tooBig });
     }
     update(index, { step: 'Packing' });
     try {
+      const allowed = allowedFonts.current.get(index);
       const published: Published = await services.blitframe.publish(item.jsonPath, target, {
-        fontLicenseAccepted: fontLicense,
+        fontLicenseAccepted: fonts.every((f) => allowed?.has(f.rel)),
+        fonts,
         signal,
         onProgress: (p) => update(index, { step: STEP[p.step] ?? item.step, fraction: p.fraction }),
       });
@@ -186,14 +202,22 @@ export function useExports(
       if (destination.current) sentRef.current?.(published, destination.current, item.comp);
     } catch (err) {
       if (isCancel(err)) return update(index, { state: 'cancelled', error: null });
-      const fonts = err instanceof Error && err.name === 'FontLicenseRequired';
-      update(index, { state: 'failed', fix: fonts ? 'fonts' : null, error: errorMessage(err) });
+      if (!(err instanceof Error && err.name === 'FontLicenseRequired')) return update(index, { state: 'failed', error: errorMessage(err) });
+      askedFonts.current.set(index, fonts);
+      const names = fonts.map((f) => f.label);
+      update(index, {
+        state: 'failed',
+        fix: 'fonts',
+        error: names.length
+          ? "Blitframe doesn't have " + names.join(', ') + '. Send ' + (names.length === 1 ? 'it' : 'them') + ' with the composition?'
+          : errorMessage(err),
+      });
     }
   };
 
   // The two refusals Blitframe gives only after a whole upload, asked first: a Free workspace stores nothing, and a project has a size
   // limit on each plan. Blitframe still checks everything; a check that cannot run lets the upload go ahead.
-  const planRefuses = async (jsonPath: string, signal: AbortSignal): Promise<string | null> => {
+  const planRefuses = async (jsonPath: string, fontBytes: number, signal: AbortSignal): Promise<string | null> => {
     let usage: Usage;
     try {
       usage = await services.blitframe.usage(signal);
@@ -205,7 +229,7 @@ export function useExports(
     const max = usage.limits.maxProjectBytes;
     let size: number;
     try {
-      size = totalSize(files.packageFiles(jsonPath));
+      size = totalSize(files.packageFiles(jsonPath).filter((f) => !f.rel.startsWith('fonts/'))) + fontBytes;
     } catch {
       return null;
     }
@@ -236,7 +260,7 @@ export function useExports(
     cleanup();
     items.current = [];
     setRun(null);
-    setFontLicense(false);
+    setFontLicense(new Set());
   };
 
   const runExports = async (target: Target, list: CompositionInfo[]): Promise<RunItem[]> => {
@@ -247,6 +271,9 @@ export function useExports(
     stop.current = false;
     fontEdits.current.clear();
     sentAnyway.current.clear();
+    withoutFonts.current.clear();
+    askedFonts.current.clear();
+    allowedFonts.current.clear();
     items.current = list.map((comp) => {
       const dest = destinationFor(services, project, comp);
       return {
@@ -278,7 +305,8 @@ export function useExports(
         item.comp,
         item.jsonPath,
         (p) => update(i, { fraction: p.fraction, step: p.message ?? items.current[i].step }),
-        compSettings(services, project, item.comp),
+        // Uploads send only the fonts Blitframe lacks, after asking; Bundle fonts is for exports to a folder.
+        target === 'blitframe' ? { ...compSettings(services, project, item.comp), bundleFonts: false } : compSettings(services, project, item.comp),
         // Blitframe finds a font by its family and style, which After Effects already gave, so a send never stops to ask.
         (fonts) =>
           new Promise((resolve) => {
@@ -392,14 +420,14 @@ export function useExports(
     await services.exporter.cancel();
   };
 
-  const resend = async (index: number, anyway = false) => {
+  const resend = async (index: number, choice?: ResendChoice) => {
     if (!run || active.current) return;
     active.current = true;
     const controller = new AbortController();
     abort.current = controller;
     setQuietRun(false);
     commit({ finished: false });
-    await publish(index, controller.signal, anyway);
+    await publish(index, controller.signal, choice);
     abort.current = null;
     active.current = false;
     showValidator(run.target);
@@ -461,8 +489,8 @@ export function useExports(
       <ExportRun
         run={run}
         fontLicense={fontLicense}
-        onFontLicense={setFontLicense}
-        onResend={(i, anyway) => void resend(i, anyway)}
+        onFontLicense={(i, on) => setFontLicense((s) => new Set(on ? [...s, i] : [...s].filter((x) => x !== i)))}
+        onResend={(i, choice) => void resend(i, choice)}
         onCancel={() => void cancel()}
         onDone={finish}
         onOpenReport={onOpenReport}

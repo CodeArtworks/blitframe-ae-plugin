@@ -202,6 +202,26 @@ test('after Send anyway, sending again does not stop at the check', async ({ pag
   await expect(page.locator('[data-toast]')).toHaveText('Sent Price tag as version 1');
 });
 
+test('a font Blitframe lacks goes up with the composition once its licence is confirmed', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&check=font', { width: 1100, height: 700 });
+  await upload(page, 15);
+  await expect(page.locator('[data-run-item="failed"]')).toContainText(
+    "Blitframe doesn't have Times New Roman Regular. Send it with the composition?",
+  );
+  const send = page.getByRole('button', { name: 'Send with fonts' });
+  await expect(send).toBeDisabled();
+  await page.getByLabel('I may upload these fonts to Blitframe').check();
+  await send.click();
+  await expect(page.locator('[data-toast]')).toHaveText('Sent Price tag as version 1');
+});
+
+test('a font Blitframe lacks can be left out, and the composition goes without it', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&check=font', { width: 1100, height: 700 });
+  await upload(page, 15);
+  await page.getByRole('button', { name: 'Send without fonts' }).click();
+  await expect(page.locator('[data-toast]')).toHaveText('Sent Price tag as version 1');
+});
+
 test('a check that cannot reach Blitframe lets the upload go ahead', async ({ page }) => {
   await open(page, 'state=blitframe&tab=blitframe&check=offline', { width: 1100, height: 700 });
   await upload(page, 15);

@@ -3,6 +3,7 @@ import { createZip, hasFontFiles, packageFiles } from '../files/package';
 import { HttpCancelled, type HttpClient } from '../net/http';
 import { ApiError, type BlitframeApi } from './api';
 import { uploadFile } from './transfer';
+import type { LocalFont } from '../exporter/session';
 import type { CompositionCheck, Project, Version, ZipImport } from './types';
 
 // An exported composition into Blitframe: its package zipped, uploaded, then imported as a new project or as a new version of one.
@@ -29,26 +30,61 @@ export class FontLicenseRequired extends Error {
   }
 }
 
-// Blitframe's checks on data.json and the names of the files beside it, before anything is packed or uploaded.
+export interface FontFile {
+  name: string;
+  label: string;
+  full: string;
+  rel: string;
+  size: number;
+}
+
+// Sends export with Bundle fonts off, so a fonts/ folder beside data.json is left from an earlier export to that folder; the fonts that go
+// up are the ones the check picks.
+export const SEND_FOLDERS = ['images'];
+
+// Fonts Blitframe lacks that this computer has go with the upload. The check runs again with them, so a file Blitframe would not take
+// as that font, such as one of a type it doesn't read, stays missing instead of going up.
 export async function checkComposition(
   deps: { node: Pick<NodeApis, 'fs' | 'path'>; api: BlitframeApi },
   jsonPath: string,
+  local: LocalFont[],
   signal?: AbortSignal,
-): Promise<CompositionCheck> {
-  const paths = packageFiles(deps.node, jsonPath)
+): Promise<{ check: CompositionCheck; fonts: FontFile[] }> {
+  const content = await deps.node.fs.promises.readFile(jsonPath, 'utf8');
+  const paths = packageFiles(deps.node, jsonPath, SEND_FOLDERS)
     .slice(1)
     .map((f) => f.rel);
-  return deps.api.checkComposition(await deps.node.fs.promises.readFile(jsonPath, 'utf8'), paths, signal);
+  const first = await deps.api.checkComposition(content, paths, signal);
+  const candidates = (first.missingFonts ?? []).flatMap((m): FontFile[] => {
+    const found = local.find((l) => l.name === m.name && l.family === m.family && l.style === m.style);
+    if (!found) return [];
+    let size: number;
+    try {
+      size = deps.node.fs.statSync(found.path).size;
+    } catch {
+      return [];
+    }
+    const rel = m.path.replace(/\.[^./]*$/, '') + deps.node.path.extname(found.path).toLowerCase();
+    return [{ name: m.name, label: m.family + ' ' + m.style, full: found.path, rel, size }];
+  });
+  if (!candidates.length) return { check: first, fonts: [] };
+  try {
+    const second = await deps.api.checkComposition(content, [...paths, ...candidates.map((f) => f.rel)], signal);
+    return { check: second, fonts: candidates.filter((f) => !(second.missingFonts ?? []).some((m) => m.name === f.name)) };
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return { check: first, fonts: [] };
+  }
 }
 
 export async function publish(
   deps: { node: Pick<NodeApis, 'fs' | 'path' | 'os' | 'crypto'>; zip: Pick<ZipModules, 'yazl'>; http: HttpClient; api: BlitframeApi },
   jsonPath: string,
   target: PublishTarget,
-  options: { fontLicenseAccepted: boolean; signal?: AbortSignal; onProgress?: (p: PublishProgress) => void },
+  options: { fontLicenseAccepted: boolean; fonts?: FontFile[]; signal?: AbortSignal; onProgress?: (p: PublishProgress) => void },
 ): Promise<Published> {
   const { node, api } = deps;
-  const files = packageFiles(node, jsonPath);
+  const files = [...packageFiles(node, jsonPath, SEND_FOLDERS), ...(options.fonts ?? []).map((f) => ({ full: f.full, rel: f.rel, size: f.size }))];
   if (hasFontFiles(files) && !options.fontLicenseAccepted) throw new FontLicenseRequired();
 
   options.onProgress?.({ step: 'zipping', fraction: null });

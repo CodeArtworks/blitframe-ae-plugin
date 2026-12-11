@@ -634,6 +634,9 @@ main {
 .state-warn {
   color: var(--warning);
 }
+.state-ask {
+  color: var(--mark);
+}
 .count {
   display: inline-flex;
   align-items: center;
@@ -900,8 +903,14 @@ main {
   gap: 8px;
   padding-left: 26px;
 }
-.run-fix p {
+.run-fix p,
+.run-fix-line {
   flex: 1 1 100%;
+}
+.run-fix-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .run-fix .error-text {
   color: var(--error);
