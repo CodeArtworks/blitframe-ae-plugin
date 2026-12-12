@@ -275,6 +275,17 @@ describe('connection', () => {
     return { issuer, secrets, make };
   }
 
+  it('can cancel during discovery and immediately retry without the first connection taking over', async () => {
+    const { make, issuer } = await setup();
+    const connection = make();
+    const first = connection.connect();
+    connection.cancelConnect();
+    expect(connection.current.status).toBe('signedOut');
+    await Promise.all([first, connection.connect()]);
+    expect(connection.current.status).toBe('signedIn');
+    expect([...issuer.refreshTokens]).toEqual(['rt-1']);
+  });
+
   it('signs in through the browser, keeps the refresh token and hands out access tokens', async () => {
     const { secrets, make, issuer } = await setup();
     const connection = make();
@@ -282,7 +293,7 @@ describe('connection', () => {
     connection.subscribe((s) => states.push(s.status));
     await connection.connect();
     expect(connection.current).toMatchObject({ status: 'signedIn', identity: { email: 'dana@studio.test', workspaceName: 'Northwind' } });
-    expect(states).toEqual(['connecting', 'signedIn']);
+    expect(states).toEqual(['connecting', 'connecting', 'signedIn']);
     expect(JSON.parse((await secrets.read())!).refreshToken).toBe('rt-1');
     await expect(connection.accessToken()).resolves.toBe('at-1');
     // A 401 refreshes: the old refresh token is spent and a new one kept.

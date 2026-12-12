@@ -15,6 +15,8 @@ export interface CompositionInfo {
 }
 
 export interface CompositionList {
+  documentId?: string;
+  itemCount: number;
   project: string | null;
   projectFolder: string | null;
   activeId: number | null;

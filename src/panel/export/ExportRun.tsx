@@ -5,13 +5,15 @@ import type { ExportResult } from '../../core/exporter/session';
 import { countBySeverity, type Finding } from '../../core/findings';
 import { totalSize } from '../../core/files/package';
 import { compMeta, formatSize, plural } from '../../core/format';
+import { FontPrompt, type MissingFace } from './FontPrompt';
+import { useSearchPage } from '../components/Paging';
 import { Icon } from '../components/Icon';
 import { useConnection } from '../hooks';
 import { useServices } from '../services';
 
 export type Target = 'blitframe' | 'folder';
 
-export type ResendChoice = 'anyway' | 'withFonts' | 'withoutFonts';
+export type ResendChoice = 'anyway' | { include: boolean; replacements: ReadonlyMap<string, string> };
 
 export interface RunItem {
   comp: CompositionInfo;
@@ -24,6 +26,7 @@ export interface RunItem {
   published: Published | null;
   check: CompositionCheck | null;
   error: string | null;
+  missing?: MissingFace[];
   fix: 'fonts' | 'check' | null;
 }
 
@@ -57,16 +60,12 @@ function counts(item: RunItem): string {
 // Exporting, then Done: one row per composition with what is happening to it, and what to do when sending it needs an answer.
 export function ExportRun({
   run,
-  fontLicense,
-  onFontLicense,
   onResend,
   onCancel,
   onDone,
   onOpenReport,
 }: {
   run: Run;
-  fontLicense: ReadonlySet<number>;
-  onFontLicense: (index: number, on: boolean) => void;
   onResend: (index: number, choice?: ResendChoice) => void;
   onCancel: () => void;
   onDone: () => void;
@@ -78,12 +77,30 @@ export function ExportRun({
   const { files } = services;
   const toBlitframe = run.target === 'blitframe';
   const total = run.items.length;
+  const page = useSearchPage(run.items, 'exports', (item) => [item.comp.name, item.state, item.error].join(' '));
   const done = run.items.filter((i) => i.state === 'done').length;
   const current = run.items.find((i) => i.state === 'running');
   const fraction = run.finished
     ? 1
     : (run.items.filter((i) => i.state !== 'waiting' && i.state !== 'running').length + (current?.fraction ?? 0)) / total;
   const asking = run.items.filter((i) => i.state === 'failed' && i.fix === 'fonts').length;
+  const workspace = signedIn ? connection.identity.workspaceId : '';
+  const fontPrompt = (fonts: MissingFace[], index: number) => (
+    <FontPrompt
+      key={workspace}
+      fonts={fonts}
+      workspace={workspace}
+      onClose={total === 1 ? onDone : undefined}
+      onSend={(choice) => onResend(index, choice)}
+    />
+  );
+  if (run.finished && asking === 1 && total === 1 && signedIn && run.items[0].missing) {
+    return (
+      <section className="view font-screen" data-run="done" data-run-item="failed">
+        {fontPrompt(run.items[0].missing, 0)}
+      </section>
+    );
+  }
   const failed = run.items.filter((i) => i.state === 'failed').length - asking;
   const cancelled = run.items.some((i) => i.state === 'cancelled');
 
@@ -129,9 +146,10 @@ export function ExportRun({
           <span style={{ width: Math.round(fraction * 100) + '%' }} />
         </div>
       </div>
-      <div className="run-list">
+      {page.search}
+      <div className="run-list" key={page.key}>
         <ul className="box">
-          {run.items.map((item, index) => {
+          {page.rows.map(({ item, index }) => {
             const folder = files.dirname(item.jsonPath);
             const summary = counts(item);
             return (
@@ -205,18 +223,10 @@ export function ExportRun({
                 </div>
                 {item.state === 'failed' && (
                   <div className="run-fix">
-                    <p className={item.fix === 'fonts' ? undefined : 'error-text'}>{item.error}</p>
-                    {item.fix === 'fonts' && run.finished && signedIn && (
-                      <>
-                        <label className="run-fix-line">
-                          <input type="checkbox" checked={fontLicense.has(index)} onChange={(e) => onFontLicense(index, e.target.checked)} />
-                          <span>I may upload these fonts to Blitframe</span>
-                        </label>
-                        <button className="primary" disabled={!fontLicense.has(index)} onClick={() => onResend(index, 'withFonts')}>
-                          Send with fonts
-                        </button>
-                        <button onClick={() => onResend(index, 'withoutFonts')}>Send without fonts</button>
-                      </>
+                    {item.fix === 'fonts' && run.finished && signedIn && item.missing ? (
+                      fontPrompt(item.missing, index)
+                    ) : (
+                      <p className="error-text">{item.error}</p>
                     )}
                     {item.fix === 'check' && run.finished && signedIn && <button onClick={() => onResend(index, 'anyway')}>Send anyway</button>}
                     {!item.fix && run.finished && toBlitframe && item.result?.ok && signedIn && (
@@ -233,6 +243,7 @@ export function ExportRun({
             );
           })}
         </ul>
+        {page.pager}
       </div>
       <div className="footer">
         <span className="spacer" />

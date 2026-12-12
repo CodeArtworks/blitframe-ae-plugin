@@ -20,17 +20,18 @@ import type { ProjectCheck, ProjectCheckFailure } from '../core/project/reader';
 import type { FetchProgress } from '../core/blitframe/fetch';
 import type { CompositionCheck } from '../core/blitframe/types';
 import type { FontFile, PublishProgress, PublishTarget, Published } from '../core/blitframe/publish';
-import type { Page, Project, Render, Usage, Variation, Version } from '../core/blitframe/types';
+import type { LibraryFace, Page, Project, Render, Usage, Variation, Version } from '../core/blitframe/types';
 import type { KeyValueStore } from '../core/store';
 
 // Everything the screens use, behind one object: in After Effects it is built from CEP and the panel's Node (platform/cep.ts), in a
 // plain browser from fakes (platform/mock.ts), so every screen can be seen and tested without After Effects.
 
 export interface HostApi {
+  projectInfo(): Promise<Omit<CompositionList, 'items'>>;
   compositions(): Promise<CompositionList>;
   openComposition(id: number): Promise<boolean>;
   selectLayer(compName: string, layer: number | string): Promise<boolean>;
-  installedFonts(): Promise<InstalledFonts>;
+  installedFonts(names: string[]): Promise<InstalledFonts>;
   exportCheck(id: number): Promise<ExportCheck>;
   saveProject(): Promise<boolean>;
   removeImport(folderId: number): Promise<boolean>;
@@ -62,7 +63,8 @@ export interface ConnectionApi {
 }
 
 export interface BlitframeService {
-  listProjects(query: { q?: string; before?: string | null }, signal?: AbortSignal): Promise<Page<Project>>;
+  listFonts(q: string, after: string | null, signal?: AbortSignal): Promise<Page<LibraryFace>>;
+  listProjects(query: { q?: string; exact?: boolean; limit?: number; before?: string | null }, signal?: AbortSignal): Promise<Page<Project>>;
   createProject(name: string): Promise<Project>;
   getProject(projectId: string, signal?: AbortSignal): Promise<Project>;
   renameProject(projectId: string, name: string): Promise<Project>;
@@ -73,17 +75,29 @@ export interface BlitframeService {
   // A new newest version with the old one's files; nothing is lost.
   restoreVersion(projectId: string, variation: string, versionId: string, message: string): Promise<Version>;
   listVariations(projectId: string, signal?: AbortSignal): Promise<Variation[]>;
-  listVersions(projectId: string, variation: string, signal?: AbortSignal): Promise<Version[]>;
+  listVersions(
+    projectId: string,
+    variation: string,
+    signal?: AbortSignal,
+    query?: { q?: string; before?: string | null; limit?: number },
+  ): Promise<Page<Version>>;
   usage(signal?: AbortSignal): Promise<Usage>;
   check(jsonPath: string, fonts: LocalFont[], signal?: AbortSignal): Promise<{ check: CompositionCheck; fonts: FontFile[] }>;
   publish(
     jsonPath: string,
     target: PublishTarget,
-    options: { fontLicenseAccepted: boolean; fonts?: FontFile[]; signal?: AbortSignal; onProgress?: (p: PublishProgress) => void },
+    options: {
+      versionName?: string;
+      replacements?: ReadonlyMap<string, string>;
+      fontLicenseAccepted: boolean;
+      fonts?: FontFile[];
+      signal?: AbortSignal;
+      onProgress?: (p: PublishProgress) => void;
+    },
   ): Promise<Published>;
   fetch(versionId: string, target: string, options: { signal?: AbortSignal; onProgress?: (p: FetchProgress) => void }): Promise<string>;
   // The project's renders, newest first.
-  listRenders(projectId: string, signal?: AbortSignal): Promise<Render[]>;
+  listRenders(projectId: string, signal?: AbortSignal, versionId?: string, before?: string | null): Promise<Page<Render>>;
   render(versionId: string): Promise<Render>;
   // Answers when the render finishes or after about 20 seconds, whichever is first.
   waitRender(renderId: string, signal?: AbortSignal): Promise<Render>;

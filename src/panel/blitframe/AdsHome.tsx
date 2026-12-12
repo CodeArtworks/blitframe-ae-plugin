@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Project } from '../../core/blitframe/types';
 import { ago } from '../../core/format';
 import { Icon } from '../components/Icon';
-import { errorMessage, useMenu } from '../hooks';
+import { Pager, useCursorPage } from '../components/Paging';
+import { useMenu } from '../hooks';
 import { useServices } from '../services';
 
 const COLUMN = 180;
@@ -46,9 +47,17 @@ export function AdsHome({
 }) {
   const { blitframe } = useServices();
   const [query, setQuery] = useState('');
-  const [ads, setAds] = useState<{ q: string; list: Project[]; next: string | null } | null>(null);
-  const [more, setMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const q = query.trim();
+  const { page, controls, error, retry } = useCursorPage(
+    tick + '/' + q,
+    (before, signal) => blitframe.listProjects({ q, before }, signal),
+    q ? 200 : 0,
+  );
+  const list = page?.items ?? null;
+  const home = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    home.current?.scrollTo({ top: 0 });
+  }, [q, controls.index]);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [menuOpen, setMenuOpen, menuRoot] = useMenu<HTMLDivElement>();
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -58,38 +67,6 @@ export function AdsHome({
     then();
   };
 
-  useEffect(() => {
-    const controller = new AbortController();
-    const q = query.trim();
-    const timer = setTimeout(() => {
-      blitframe
-        .listProjects({ q: q || undefined }, controller.signal)
-        .then((page) => {
-          setAds({ q, list: page.items, next: page.next });
-          setError(null);
-        })
-        .catch((err) => !controller.signal.aborted && setError(errorMessage(err)));
-    }, 200);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [query, tick, blitframe]);
-
-  const list = ads?.list ?? null;
-
-  const loadMore = async () => {
-    if (!ads?.next) return;
-    const from = ads;
-    setMore(true);
-    try {
-      const page = await blitframe.listProjects({ q: from.q || undefined, before: from.next });
-      setAds((now) => (now === from ? { ...from, list: [...from.list, ...page.items], next: page.next } : now));
-    } catch (err) {
-      setError(errorMessage(err));
-    }
-    setMore(false);
-  };
   const grid = useRef<HTMLDivElement>(null);
   const [columns, setColumns] = useState(1);
   useEffect(() => {
@@ -121,7 +98,7 @@ export function AdsHome({
       >
         <span className="ad-thumb" style={{ aspectRatio: String(1 / shapeOf(p)) }}>
           {p.thumbnailUrl ? (
-            <img src={p.thumbnailUrl} alt="" />
+            <img loading="lazy" decoding="async" src={p.thumbnailUrl} alt="" />
           ) : (
             <span className="no-thumb" data-no-thumb>
               <Icon name="film" />
@@ -135,7 +112,7 @@ export function AdsHome({
             <input
               className="ad-card-input"
               defaultValue={p.name}
-              aria-label="Ad name"
+              aria-label="Composition name"
               autoFocus
               onClick={(e) => e.stopPropagation()}
               onFocus={(e) => e.target.select()}
@@ -189,7 +166,7 @@ export function AdsHome({
               )}
               <hr />
               <button role="menuitem" className="danger-text" onClick={pick(() => onDelete(p))} data-ad-card-delete>
-                Delete ad…
+                Delete Composition…
               </button>
             </div>
           )}
@@ -235,54 +212,64 @@ export function AdsHome({
     shortest.height += c.shape + 0.35;
   }
 
-  const none = !!list && list.length === 0 && !newUpload && !ads?.q && !query.trim();
+  const none = !controls.index && !!list && list.length === 0 && !newUpload && !query.trim();
   const actions = (
     <>
       <button onClick={onUpload} data-home-upload>
         <Icon name="arrowUp" />
-        <span>Upload from After Effects</span>
+        <span>From Composition</span>
       </button>
       <button className="primary" disabled={creating} onClick={onNew} data-home-new>
         <Icon name="plus" />
-        <span>{creating ? 'Creating…' : 'New ad'}</span>
+        <span>{creating ? 'Creating…' : 'New Composition'}</span>
       </button>
     </>
   );
 
   return (
-    <div className="home" data-home>
+    <div className="home" ref={home} data-home>
       <div className="home-head">
-        <h1>Ads</h1>
+        <h1>My Compositions</h1>
         {!none && (
           <>
             <label className="home-search">
               <Icon name="search" />
-              <input type="search" placeholder="Search ads" aria-label="Search ads" value={query} onChange={(e) => setQuery(e.target.value)} />
+              <input
+                type="search"
+                placeholder="Search"
+                aria-label="Search"
+                maxLength={200}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
             </label>
             <div className="home-actions">{actions}</div>
           </>
         )}
       </div>
-      {error && <p className="error-text home-note">{error}</p>}
-      <div className="home-grid" ref={grid} style={{ gridTemplateColumns: 'repeat(' + columns + ', minmax(0, 1fr))' }} aria-busy={!list}>
+      {error && (
+        <p className="error-text home-note">
+          {error}{' '}
+          <button className="link" onClick={retry}>
+            Retry
+          </button>
+        </p>
+      )}
+      <div className="home-grid" ref={grid} style={{ gridTemplateColumns: 'repeat(' + columns + ', minmax(0, 1fr))' }} aria-busy={!list && !error}>
         {stacks.map((s, i) => (
           <div key={i} className="home-column">
             {s.nodes}
           </div>
         ))}
       </div>
-      {ads?.next && (
-        <button className="home-more" disabled={more} onClick={() => void loadMore()} data-home-more>
-          {more ? 'Loading…' : 'Show older ads'}
-        </button>
-      )}
+      <Pager controls={controls} label="compositions" />
       {none && (
         <div className="home-empty" data-home-empty>
           <span className="home-empty-icon">
             <Icon name="film" />
           </span>
-          <h2>No ads yet</h2>
-          <p>Upload a composition from After Effects, or describe a new ad to your AI agent.</p>
+          <h2>No compositions yet</h2>
+          <p>Start with an existing composition or create one with your AI agent.</p>
           <div className="home-actions">{actions}</div>
         </div>
       )}
@@ -291,7 +278,7 @@ export function AdsHome({
           <span className="home-empty-icon">
             <Icon name="search" />
           </span>
-          <h2>No ad matches "{ads?.q || query.trim()}"</h2>
+          <h2>No composition matches "{q}"</h2>
           <button onClick={() => setQuery('')} data-home-clear>
             Clear search
           </button>

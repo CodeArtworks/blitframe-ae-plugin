@@ -25,6 +25,7 @@ import { localStore } from '../core/store';
 import { writeEmbeddedImages } from '../core/files/embedded';
 import type { HostApi, Services } from '../panel/services';
 import { copyText } from './clipboard';
+import { readCompositions } from './compositions';
 
 const SITE_URL = 'https://codeartworks.com';
 const HELP_URL = 'https://codeartworks.com/docs/blitframe/after-effects';
@@ -107,8 +108,11 @@ export async function createCepServices(): Promise<Services> {
     }
   };
 
+  const store = localStore(window.localStorage);
+  const history = new History(store);
   const host: HostApi & ExporterHost = {
-    compositions: () => call<CompositionList>('compositions'),
+    projectInfo: async () => history.observeProject(await call<CompositionList>('compositions', 1, 0)),
+    compositions: async () => history.observeProject(await readCompositions((first, count) => call<CompositionList>('compositions', first, count))),
     openComposition: (id) => call<boolean>('openComposition', id),
     previewFrame: (id, time) => {
       const run = framing.then(() => saveFrame(id, time));
@@ -116,7 +120,7 @@ export async function createCepServices(): Promise<Services> {
       return run;
     },
     selectLayer: (comp, layer) => call<boolean>('selectLayer', comp, layer),
-    installedFonts: () => call<InstalledFonts>('installedFonts'),
+    installedFonts: (names) => call<InstalledFonts>('installedFonts', names),
     exportCheck: (id) => call<ExportCheck>('exportCheck', id),
     saveProject: () => call<boolean>('saveProject'),
     removeImport: (folderId) => call<boolean>('removeImport', folderId),
@@ -157,8 +161,6 @@ export async function createCepServices(): Promise<Services> {
     node,
   });
 
-  const store = localStore(window.localStorage);
-
   return {
     kind: 'cep',
     version,
@@ -175,7 +177,8 @@ export async function createCepServices(): Promise<Services> {
     exporter,
     connection,
     blitframe: {
-      listProjects: (query, signal) => api.listProjects({ q: query.q, before: query.before, limit: 50 }, signal),
+      listFonts: (q, after, signal) => api.listFonts(q, after, signal),
+      listProjects: (query, signal) => api.listProjects({ limit: 50, ...query }, signal),
       createProject: (name) => api.newProject(name, node.crypto.randomUUID()),
       getProject: (projectId, signal) => api.getProject(projectId, signal),
       renameProject: (projectId, name) => api.renameProject(projectId, name),
@@ -189,9 +192,9 @@ export async function createCepServices(): Promise<Services> {
       restoreVersion: (projectId, variation, versionId, message) =>
         api.restoreVersion(projectId, variation, versionId, message, node.crypto.randomUUID()),
       listVariations: async (projectId, signal) => (await api.listVariations(projectId, signal)).items,
-      listVersions: async (projectId, variation, signal) => (await api.listVersions(projectId, variation, null, signal)).items,
+      listVersions: (projectId, variation, signal, query) => api.listVersions(projectId, variation, query?.before, signal, query?.q, query?.limit),
       usage: (signal) => api.usage(signal),
-      listRenders: async (projectId, signal) => (await api.listRenders(projectId, signal)).items,
+      listRenders: (projectId, signal, versionId, before) => api.listRenders(projectId, signal, versionId, before),
       render: (versionId) => api.createRender(versionId, node.crypto.randomUUID()),
       waitRender: (renderId, signal) => api.getRender(renderId, 20, signal),
       check: (jsonPath, fonts, signal) => checkComposition({ node, api }, jsonPath, fonts, signal),
@@ -228,7 +231,7 @@ export async function createCepServices(): Promise<Services> {
       },
       seedPath: root + '/host/importer/templates/gradient-seed-26.3.json',
     },
-    history: new History(store),
+    history,
     store,
     chooseFolder: (title, start) => dialog(true, title, start),
     chooseFile: (title, start, types) => dialog(false, title, start, types),

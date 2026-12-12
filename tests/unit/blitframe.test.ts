@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import yazl from 'yazl';
+import { unzip } from '../../src/core/files/package';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ApiError, BlitframeApi, type TokenSource } from '../../src/core/blitframe/api';
 import { fetchVersion } from '../../src/core/blitframe/fetch';
@@ -219,6 +220,29 @@ function exportFolder(withFonts = false): string {
 }
 
 describe('Blitframe API', () => {
+  it('sends search and cursor parameters without following later pages in the background', async () => {
+    const server = await fakeServer(async (_req, res) => json(res, 200, { items: [], next: 'more' }));
+    servers.push(server);
+    const api = new BlitframeApi(http, server.url + '/v1', tokens(), async () => undefined);
+    const q = 'A & B #2';
+    const before = 'older+/=';
+    await api.listProjects({ q, exact: true, limit: 20, before });
+    await api.listFonts(q, before);
+    await api.listVersions('p1', 'main', before, undefined, q);
+    await api.listRenders('p1', undefined, 'v1', before);
+    expect(
+      server.requests.map((r) => {
+        const url = new URL(r.url, server.url);
+        return [url.pathname, Object.fromEntries(url.searchParams)];
+      }),
+    ).toEqual([
+      ['/v1/projects', { q, exact: 'true', limit: '20', before }],
+      ['/v1/fonts', { q, after: before, limit: '50' }],
+      ['/v1/projects/p1/versions', { variation: 'main', before, q, limit: '50' }],
+      ['/v1/renders', { projectId: 'p1', versionId: 'v1', before, limit: '100' }],
+    ]);
+  });
+
   it('refreshes once on a 401 and repeats the request', async () => {
     const fake = await fakeBlitframe();
     const t = tokens(['stale', 't1']);
@@ -274,6 +298,28 @@ describe('transfers', () => {
 });
 
 describe('publish', () => {
+  it('pins a replacement only in the uploaded copy, keeping the AE declaration and local file', async () => {
+    const fake = await fakeBlitframe();
+    const file = exportFolder();
+    const original = { fName: 'Brand-Bold', fFamily: 'Brand', fStyle: 'Bold' };
+    const content = JSON.stringify({ fonts: { list: [original] } });
+    fs.writeFileSync(file, content);
+    await publish(
+      { node, zip, http, api: fake.api() },
+      file,
+      { kind: 'new', name: 'Sale' },
+      { fontLicenseAccepted: false, replacements: new Map([['Brand-Bold', 'inter-bold']]) },
+    );
+    const folder = tempDir();
+    const packed = path.join(folder, 'download.zip');
+    fs.writeFileSync(packed, fake.uploaded()!);
+    const unpacked = await unzip(node, zip, packed, path.join(folder, 'new'));
+    expect(JSON.parse(fs.readFileSync(path.join(unpacked, 'data.json'), 'utf8')).fonts.list).toEqual([
+      { ...original, blitframeReplacement: 'inter-bold' },
+    ]);
+    expect(fs.readFileSync(file, 'utf8')).toBe(content);
+  });
+
   it('sends an export as a new project and reads back its version', async () => {
     const fake = await fakeBlitframe();
     const steps: string[] = [];

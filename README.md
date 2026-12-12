@@ -1,11 +1,11 @@
-# Blitframe exporter/importer extension for After Effects
+# Blitframe for After Effects
 
 This CEP-based After Effects extension lets you export and import AE projects in the LottieFiles format (data.json).
 
 Its exporter is based on the original [Bodymovin extension](https://github.com/bodymovin/bodymovin-extension),
 but includes numerous bug fixes (e.g., proper shape fill and stroke gradient imports) and extended functionality
 tailored to the Blitframe rendering engine. For example, while the original Lottie format, player, and extension
-were built primarily for vector shape animations, the Blitframe exporter and importer support most core Adobe After Effects
+were built primarily for vector shape animations, the Blitframe for After Effects support most core Adobe After Effects
 features—including advanced capabilities not supported by standard Lottie players (e.g., video layers, 3D models, and effects).
 
 For a complete list of [After Effects features](https://codeartworks.com/docs/blitframe/after-effects-support) supported by the Blitframe API, see the related documentation.
@@ -34,16 +34,16 @@ reg add HKCU\Software\Adobe\CSXS.12 /v PlayerDebugMode /t REG_SZ /d 1 /f
 
 ## Commands
 
-| Command                  | What it does                                                                                                     |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `npm run dev`            | The panel in a browser with a stand-in for After Effects and Blitframe: `http://localhost:3000/panel/index.html` |
-| `npm run build`          | The development build in `dist/cep`, linked into After Effects as **Window > Extensions > Blitframe (dev)**      |
-| `npm test`               | Unit tests (Vitest): sign-in, API client, uploads, ZIPs, the exporter session, expressions                       |
-| `npm run test:screens`   | Every panel screen in dark and light, and each flow, against the stand-in (Playwright)                           |
-| `npm run typecheck`      | Panel and ExtendScript type checks                                                                               |
-| `npm run lint`, `format` | ESLint and Prettier                                                                                              |
-| `npm run corpus`         | The round-trip corpus in After Effects; see `tools/corpus/run.mjs`                                               |
-| `npm run zxp`            | The signed release package in `dist/zxp`                                                                         |
+| Command                  | What it does                                                                                                                  |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`            | The panel in a browser with a stand-in for After Effects and Blitframe: `http://localhost:3000/panel/index.html`              |
+| `npm run build`          | The development build in `dist/cep`, linked into After Effects as **Window > Extensions > Blitframe for After Effects (dev)** |
+| `npm test`               | Unit tests (Vitest): sign-in, API client, uploads, ZIPs, the exporter session, expressions                                    |
+| `npm run test:screens`   | Every panel screen in dark and light, and each flow, against the stand-in (Playwright)                                        |
+| `npm run typecheck`      | Panel and ExtendScript type checks                                                                                            |
+| `npm run lint`, `format` | ESLint and Prettier                                                                                                           |
+| `npm run corpus`         | The round-trip corpus in After Effects; see `tools/corpus/run.mjs`                                                            |
+| `npm run zxp`            | The signed release package in `dist/zxp`                                                                                      |
 
 The stand-in takes `?state=` (`export`, `empty`, `save-notice`, `export-failed`, `blitframe`, `connecting`, `connect-error`,
 `import`, `recent`), `&tab=blitframe|export|import`, `&theme=light`, `&update=<version>` and `&auto=export|import|browse`.

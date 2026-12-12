@@ -147,10 +147,9 @@ test('a failed export says what went wrong', async ({ page }) => {
   await expect(page.locator('[data-run-item="failed"]')).toContainText('The composition could not be read.');
 });
 
-const upload = async (page: Page, comp: number, target?: string) => {
+const upload = async (page: Page, comp: number) => {
   await page.locator('[data-home-upload], [data-versions-upload]').first().click();
   await page.locator(`[data-upload-comp="${comp}"]`).click();
-  if (target) await page.locator(`[data-upload-target="${target}"]`).click();
   await page.locator('[data-upload-send]').click();
   await expect(page.locator('[data-upload-dialog]')).toHaveCount(0);
 };
@@ -202,30 +201,172 @@ test('after Send anyway, sending again does not stop at the check', async ({ pag
   await expect(page.locator('[data-toast]')).toHaveText('Sent Price tag as version 1');
 });
 
-test('a font Blitframe lacks goes up with the composition once its licence is confirmed', async ({ page }) => {
-  await open(page, 'state=blitframe&tab=blitframe&check=font', { width: 1100, height: 700 });
+function publishedFonts(page: Page) {
+  const sent: unknown[] = [];
+  const prefix = 'mock publish fonts ';
+  page.on('console', (msg) => {
+    if (msg.text().startsWith(prefix)) sent.push(JSON.parse(msg.text().slice(prefix.length)));
+  });
+  return sent;
+}
+
+test('a font Blitframe lacks is only uploaded with explicit permission', async ({ page }) => {
+  const sent = publishedFonts(page);
+  await open(page, 'state=blitframe&tab=blitframe&check=font', { width: 680, height: 560 });
   await upload(page, 15);
-  await expect(page.locator('[data-run-item="failed"]')).toContainText(
-    "Blitframe doesn't have Times New Roman Regular. Send it with the composition?",
-  );
-  const send = page.getByRole('button', { name: 'Send with fonts' });
+  const screen = page.locator('[data-font-prompt]');
+  await expect(screen.getByRole('listitem')).toHaveText(['Times New Roman Regular']);
+  await expect(screen.getByRole('checkbox')).toHaveCount(1);
+  await expect(screen.getByText(/workspace default|Suggested|Inter Regular/)).toHaveCount(0);
+  const send = screen.getByRole('button', { name: 'Upload font' });
+  const consent = screen.getByLabel('I confirm that I have the right to upload and use this font in Blitframe.');
+  await expect(consent).not.toBeChecked();
   await expect(send).toBeDisabled();
-  await page.getByLabel('I may upload these fonts to Blitframe').check();
+  await consent.check();
+  await expect(send).toBeEnabled();
+  await consent.uncheck();
+  await expect(send).toBeDisabled();
+  await consent.check();
+  expect(sent).toEqual([]);
   await send.click();
   await expect(page.locator('[data-toast]')).toHaveText('Sent Price tag as version 1');
+  expect(sent).toEqual([{ accepted: true, files: ['TimesNewRomanPSMT'], replacements: {} }]);
 });
 
-test('a font Blitframe lacks can be left out, and the composition goes without it', async ({ page }) => {
-  await open(page, 'state=blitframe&tab=blitframe&check=font', { width: 1100, height: 700 });
+test('font permission covers the listed files only and resets after cancelling', async ({ page }) => {
+  const sent = publishedFonts(page);
+  await open(page, 'state=blitframe&tab=blitframe&check=font&many=1', { width: 240, height: 320 });
   await upload(page, 15);
-  await page.getByRole('button', { name: 'Send without fonts' }).click();
+  const screen = page.locator('[data-font-prompt]');
+  await expect(screen.getByRole('listitem')).toHaveText(['Times New Roman Regular', 'Gotham Bold', 'Helvetica Light']);
+  const consent = screen.getByLabel('I confirm that I have the right to upload and use these fonts in Blitframe.');
+  await consent.check();
+  await screen.getByRole('button', { name: 'Cancel upload' }).click();
+  await upload(page, 15);
+  const send = screen.getByRole('button', { name: 'Upload fonts' });
+  await expect(send).toBeDisabled();
+  await expect(consent).not.toBeChecked();
+  await consent.check();
+  await send.click();
+  await expect(page.locator('[data-toast]')).toContainText('Sent');
+  expect(sent).toEqual([{ accepted: true, files: ['TimesNewRomanPSMT', 'Gotham-Bold', 'Helvetica-Light'], replacements: {} }]);
+});
+
+test('a changed font file requires fresh permission even with the same name and path', async ({ page }) => {
+  const sent = publishedFonts(page);
+  await open(page, 'state=blitframe&tab=blitframe&check=changed');
+  await upload(page, 15);
+  const screen = page.locator('[data-font-prompt]');
+  const consent = screen.getByRole('checkbox');
+  const send = screen.getByRole('button', { name: 'Upload font' });
+  await consent.check();
+  await send.click();
+  await expect(page.getByText('The available fonts changed. Check them again before uploading.')).toBeVisible();
+  await page.getByRole('button', { name: 'Send again' }).click();
+  await expect(send).toBeDisabled();
+  await expect(consent).not.toBeChecked();
+  expect(sent).toEqual([]);
+  await consent.check();
+  await send.click();
+  await expect(page.locator('[data-toast]')).toContainText('Sent');
+  expect(sent).toEqual([{ accepted: true, files: ['TimesNewRomanPSMT'], replacements: {} }]);
+});
+
+test('a font Blitframe lacks can be replaced without granting upload permission', async ({ page }) => {
+  const sent = publishedFonts(page);
+  await open(page, 'state=blitframe&tab=blitframe&check=font', { width: 240, height: 320 });
+  await upload(page, 15);
+  const screen = page.locator('[data-font-prompt]');
+  const consent = screen.getByRole('checkbox');
+  await consent.check();
+  await screen.getByRole('button', { name: 'Replace font' }).click();
+  await expect(screen.getByRole('button', { name: /Replacement for Times New Roman Regular/ })).toContainText('Inter Regular');
+  await page.keyboard.press('Escape');
+  await expect(consent).not.toBeChecked();
+  await screen.getByRole('button', { name: 'Replace font' }).click();
+  expect(sent).toEqual([]);
+  await screen.getByRole('button', { name: 'Use replacement' }).click();
   await expect(page.locator('[data-toast]')).toHaveText('Sent Price tag as version 1');
+  expect(sent).toEqual([{ accepted: false, files: [], replacements: { TimesNewRomanPSMT: 'inter-regular' } }]);
+});
+
+test('a deactivated font default cannot be selected or sent', async ({ page }) => {
+  const sent = publishedFonts(page);
+  await open(page, 'state=blitframe&tab=blitframe&check=missing&defaultFont=disabled-face');
+  await upload(page, 15);
+  await expect(page.getByText('Your default font is no longer available.')).toBeVisible();
+  const pick = page.getByRole('button', { name: /Replacement for Brand/ });
+  await expect(pick).toContainText('Montserrat Bold');
+  await pick.click();
+  await expect(page.getByText('Previously saved face')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('button', { name: 'Use replacement' }).click();
+  await expect.poll(() => sent).toEqual([{ accepted: false, files: [], replacements: { 'Brand-Bold': 'montserrat-bold' } }]);
+});
+
+test('an eligible default is validated by slug even beyond the first library page', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&check=missing&large=1&defaultFont=sample-2000');
+  await upload(page, 15);
+  const pick = page.getByRole('button', { name: /Replacement for Brand/ });
+  await expect(pick).toContainText('Sample 2000 Regular');
+  await expect(pick).toContainText('Default');
+});
+
+test('a missing local font offers a searchable library and records the chosen replacement', async ({ page }) => {
+  const sent = publishedFonts(page);
+  await open(page, 'state=blitframe&tab=blitframe&check=missing', { width: 360, height: 640 });
+  await upload(page, 15);
+  const pick = page.getByRole('button', { name: /Replacement for Brand Bold/ });
+  await expect(pick).toContainText('Montserrat Bold');
+  await expect(page.getByRole('button', { name: 'Upload font' })).toHaveCount(0);
+  await pick.click();
+  const search = page.getByRole('searchbox', { name: 'Search fonts for Brand Bold' });
+  await expect(search).toBeFocused();
+  await search.fill('UnknownFace');
+  await expect(page.getByText('No matching fonts')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Use font' })).toBeDisabled();
+  await search.fill('Inter');
+  await page.getByRole('button', { name: 'Inter Bold', exact: true }).click();
+  await page.getByLabel('Use as workspace default on this computer').check();
+  await page.getByRole('button', { name: 'Use font' }).click();
+  await expect(pick).toContainText('Inter Bold');
+  await expect(pick).toBeFocused();
+  await expect(pick).toContainText('Default');
+  await page.getByRole('button', { name: 'Use replacement' }).click();
+  await expect(page.locator('.font-warning')).toContainText('Inter Bold');
+  expect(sent).toEqual([{ accepted: false, files: [], replacements: { 'Brand-Bold': 'inter-bold' } }]);
+});
+
+test('mixed fonts send only the approved file and replace the unavailable one', async ({ page }) => {
+  const sent = publishedFonts(page);
+  await open(page, 'state=blitframe&tab=blitframe&check=mixed');
+  await upload(page, 15);
+  const screen = page.locator('[data-font-prompt]');
+  await expect(screen.getByRole('listitem')).toHaveText(['Times New Roman Regular']);
+  const next = screen.getByRole('button', { name: 'Continue' });
+  await expect(next).toBeDisabled();
+  await screen.getByRole('checkbox').check();
+  await next.click();
+  await expect(screen.getByRole('button', { name: /Replacement for/ })).toHaveCount(1);
+  await expect(screen.getByRole('button', { name: /Replacement for Brand Bold/ })).toContainText('Montserrat Bold');
+  expect(sent).toEqual([]);
+  await screen.getByRole('button', { name: 'Upload', exact: true }).click();
+  await expect(page.locator('[data-toast]')).toContainText('Sent');
+  expect(sent).toEqual([{ accepted: true, files: ['TimesNewRomanPSMT'], replacements: { 'Brand-Bold': 'montserrat-bold' } }]);
 });
 
 test('a check that cannot reach Blitframe lets the upload go ahead', async ({ page }) => {
   await open(page, 'state=blitframe&tab=blitframe&check=offline', { width: 1100, height: 700 });
   await upload(page, 15);
   await expect(page.locator('[data-toast]')).toHaveText('Sent Price tag as version 1');
+});
+
+test('a closed browser tab can be cancelled or restarted from the narrow panel', async ({ page }) => {
+  await open(page, 'state=connecting&tab=blitframe', { width: 240, height: 320 });
+  await page.locator('[data-signin-cancel]').click();
+  await page.locator('[data-signin-button]').click();
+  await page.locator('[data-signin-retry]').click();
+  await expect(page.locator('[data-home]')).toBeVisible();
 });
 
 test('signed out, the Blitframe tab asks to sign in, then lists the ads', async ({ page }) => {
@@ -235,33 +376,63 @@ test('signed out, the Blitframe tab asks to sign in, then lists the ads', async 
   await expect(page.locator('[data-ad-card]')).toHaveCount(4);
 });
 
-test('the upload dialog picks the open composition and the ad it came from, and a new ad for one from nowhere', async ({ page }) => {
+test('the upload dialog picks the open composition and the composition it came from, and a new ad for one from nowhere', async ({ page }) => {
   await open(page, 'state=blitframe&tab=blitframe&linked=1');
   await page.locator('[data-home-upload]').click();
   await expect(page.locator('[data-upload-comp="11"]')).toHaveAttribute('aria-checked', 'true');
-  await expect(page.locator('[data-upload-target="p-1"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('[data-upload-dialog]')).toHaveAttribute('data-upload-target', 'p-1');
   await page.locator('[data-upload-comp="14"]').click();
-  await expect(page.locator('[data-upload-target="new"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('[data-upload-dialog]')).toHaveAttribute('data-upload-target', 'new');
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-upload-dialog]')).toHaveCount(0);
+});
+
+test('a stale link can be bypassed without changing the local composition', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&linked=1');
+  await page.locator('[data-home-upload]').click();
+  const dialog = page.locator('[data-upload-dialog]');
+  await expect(dialog).toHaveAttribute('data-upload-target', 'p-1');
+  await dialog.getByLabel('Upload to').selectOption('new');
+  await expect(dialog).toHaveAttribute('data-upload-target', 'new');
+  await expect(dialog.locator('[data-upload-send]')).toBeEnabled();
+  await dialog.locator('[data-upload-send]').click();
+  await expect(page.locator('[data-toast]')).toContainText('version 1');
+});
+
+test('an unlinked composition finds the exact project and clears it on a different selection', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe', { width: 240, height: 320 });
+  await page.locator('[data-home-upload]').click();
+  await expect(page.locator('[data-upload-dialog]')).toHaveAttribute('data-upload-target', 'p-1');
+  await page.getByLabel('Version Name').fill('Alternate');
+  await page.locator('[data-upload-comp="14"]').click();
+  await expect(page.getByLabel('Version Name')).toHaveValue('Lower third');
+  await expect(page.locator('[data-upload-send]')).toBeEnabled();
+  await expect(page.locator('[data-upload-dialog]')).toHaveAttribute('data-upload-target', 'new');
+  await expect(page.locator('[data-upload-send]')).toBeInViewport();
 });
 
 test('an upload from an open ad adds its next version', async ({ page }) => {
   await open(page, 'state=blitframe&tab=blitframe&linked=1&ad=1', { width: 1100, height: 700 });
   await page.locator('[data-versions-upload]').click();
   await page.locator('[data-upload-comp="14"]').click();
-  await expect(page.locator('[data-upload-target="p-1"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('[data-upload-dialog]')).toHaveAttribute('data-upload-target', 'p-1');
   await page.locator('[data-upload-send]').click();
   await expect(page.locator('[data-versions-uploading]')).toBeVisible();
   await expect(page.locator('[data-toast]')).toHaveText('Sent Lower third as version 14');
 });
 
-test('one click uploads the composition from the open ad as its next version', async ({ page }) => {
+test('the shortcut names and uploads the composition from the open ad as its next version', async ({ page }) => {
   await open(page, 'state=blitframe&tab=blitframe&linked=1&ad=1', { width: 1100, height: 700 });
   await expect(page.locator('[data-versions-send]')).toHaveAttribute('title', 'Upload Summer Sale 16x9 as the next version');
   await page.locator('[data-versions-send]').click();
+  const input = page.getByLabel('Version Name');
+  await expect(input).toHaveValue('Summer Sale 16x9');
+  await input.fill('   ');
+  await expect(page.locator('[data-upload-send]')).toBeDisabled();
+  await input.fill('Client review');
+  await input.press('Enter');
   await expect(page.locator('[data-upload-dialog]')).toHaveCount(0);
-  await expect(page.locator('[data-toast]')).toHaveText('Sent Summer Sale 16x9 as version 14');
+  await expect(page.locator('[data-toast]')).toHaveText('Sent Client review as version 14');
 });
 
 test('inside one ad, a composition from another ad goes back to its own, and Enter uploads it', async ({ page }) => {
@@ -270,20 +441,20 @@ test('inside one ad, a composition from another ad goes back to its own, and Ent
   await expect(page.locator('[data-versions-send]')).toHaveCount(0);
   await page.locator('[data-versions-upload]').click();
   await expect(page.locator('[data-upload-comp="11"]')).toHaveAttribute('aria-checked', 'true');
-  await expect(page.locator('[data-upload-target="p-1"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('[data-upload-dialog]')).toHaveAttribute('data-upload-target', 'p-1');
   await page.locator('[data-upload-comp="14"]').click();
-  await expect(page.locator('[data-upload-target="p-2"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('[data-upload-dialog]')).toHaveAttribute('data-upload-target', 'p-2');
   await page.keyboard.press('Enter');
   await expect(page.locator('[data-upload-dialog]')).toHaveCount(0);
   await expect(page.locator('[data-toast]')).toContainText('Sent Lower third as version');
 });
 
-test('home lists the ads, marks the one from After Effects, and New ad opens an empty ad to describe', async ({ page }) => {
+test('home lists the ads, marks the one from After Effects, and New Composition opens an empty ad to describe', async ({ page }) => {
   await open(page, 'state=blitframe&tab=blitframe&linked=1&agents=ready', { width: 1100, height: 700 });
   await expect(page.locator('[data-ad-card="p-1"]')).toContainText('In After Effects');
   await expect(page.locator('[data-ad-card="p-4"]')).toContainText('No versions yet');
   await page.locator('[data-home-new]').click();
-  await expect(page.locator('[data-chat-start]')).toContainText('What should Untitled ad be?');
+  await expect(page.locator('[data-chat-start]')).toContainText('What should Untitled Composition be?');
   await expect(page.locator('[data-chat-input]')).toBeFocused();
   await page.keyboard.type('A 6-second winter promo for boots');
   await page.keyboard.press('Enter');
@@ -297,7 +468,7 @@ test('the newest version plays on the right and opens in After Effects', async (
   await expect(page.locator('[data-player]')).toHaveAttribute('data-player', '13');
   await expect(page.locator('[data-version="13"]')).toContainText('New');
   await expect(page.locator('[data-version="12"]')).toContainText('In After Effects');
-  await expect(page.locator('[data-version="11"]')).toContainText("Can't render: Font Gotham Bold is missing");
+  await expect(page.locator('[data-version="11"]')).toContainText("Can't render: Image background.jpg is missing");
   await expect(page.locator('[data-player-video], [data-player-download]')).toBeVisible({ timeout: 15_000 });
   await page.locator('[data-player-open]').click();
   await expect(page.locator('[data-toast]')).toHaveText('Version 13 is open in After Effects');
@@ -316,7 +487,7 @@ test('a version can replace the composition from its ad', async ({ page }) => {
 test('a version that cannot render says why instead of offering a video', async ({ page }) => {
   await open(page, 'state=blitframe&tab=blitframe&linked=1&ad=1', { width: 1100, height: 700 });
   await page.locator('[data-version="11"] [data-version-select]').click();
-  await expect(page.locator('[data-player]')).toContainText("Can't render: Font Gotham Bold is missing");
+  await expect(page.locator('[data-player]')).toContainText("Can't render: Image background.jpg is missing");
   await expect(page.locator('[data-player-render]')).toHaveCount(0);
 });
 
@@ -607,6 +778,12 @@ test('the account menu switches workspace and disconnects, and Escape closes it'
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
   await page.locator('[data-account-menu]').click();
+  await page.mouse.click(10, 200);
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await page.locator('[data-account-menu]').click();
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await page.locator('[data-account-menu]').click();
   await page.locator('[data-switch-workspace]').click();
   await expect(page.locator('[data-account-menu]')).toContainText('Client work');
   await page.locator('[data-account-menu]').click();
@@ -642,7 +819,7 @@ test('the panel claims no keyboard shortcuts of its own', async ({ page }) => {
   expect(claimed).toBe(false);
 });
 
-test("the ad's name switches to another ad in two clicks, and still renames", async ({ page }) => {
+test("the composition's name switches to another ad in two clicks, and still renames", async ({ page }) => {
   await open(page, 'state=blitframe&tab=blitframe&linked=1&agents=ready&ad=1', { width: 1100, height: 700 });
   await page.locator('[data-ad-name]').click();
   await expect(page.locator('[data-ad-switch]')).toHaveText(['Spring launch', 'Brand sting', 'Empty draft']);
@@ -712,7 +889,7 @@ test('an ad with a video rendering is not deleted, and the dialog says why', asy
   await page.locator('[data-ad-card="p-2"] [data-ad-card-more]').click();
   await page.locator('[data-ad-card-delete]').click();
   await page.locator('[data-delete-confirm]').click();
-  await expect(page.locator('[data-delete-error]')).toHaveText('A video of this ad is still rendering. Wait for it to finish, then delete.');
+  await expect(page.locator('[data-delete-error]')).toHaveText('A video of this composition is still rendering. Wait for it to finish, then delete.');
   await page.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.locator('[data-ad-card="p-2"]')).toBeVisible();
 });
@@ -777,16 +954,16 @@ test('an ad list that cannot load says so without loading placeholders', async (
 
 test('with no ads yet, Home offers the two ways to start and nothing to search', async ({ page }) => {
   await open(page, 'state=blitframe&tab=blitframe&ads=none', { width: 1100, height: 700 });
-  await expect(page.locator('[data-home-empty]')).toContainText('No ads yet');
-  await expect(page.getByLabel('Search ads')).toHaveCount(0);
+  await expect(page.locator('[data-home-empty]')).toContainText('No compositions yet');
+  await expect(page.getByLabel('Search')).toHaveCount(0);
   await page.locator('[data-home-empty] [data-home-upload]').click();
   await expect(page.locator('[data-upload-dialog]')).toBeVisible();
 });
 
 test('a search with no match can be cleared in one click', async ({ page }) => {
   await open(page, 'state=blitframe&tab=blitframe', { width: 1100, height: 700 });
-  await page.getByLabel('Search ads').fill('winter');
-  await expect(page.locator('[data-home-empty]')).toContainText('No ad matches "winter"');
+  await page.getByLabel('Search').fill('winter');
+  await expect(page.locator('[data-home-empty]')).toContainText('No composition matches "winter"');
   await page.locator('[data-home-clear]').click();
   await expect(page.locator('[data-ad-card]')).toHaveCount(4);
 });
@@ -797,10 +974,197 @@ test('an ad without a thumbnail says so on its card', async ({ page }) => {
   await expect(page.locator('[data-ad-card="p-1"] [data-no-thumb]')).toHaveCount(0);
 });
 
-test('older ads load below the newest on request', async ({ page }) => {
+test('older compositions load on request', async ({ page }) => {
   await open(page, 'state=blitframe&tab=blitframe&many=1', { width: 1100, height: 700 });
   await expect(page.locator('[data-ad-card="p-old"]')).toHaveCount(0);
   await page.locator('[data-home-more]').click();
   await expect(page.locator('[data-ad-card="p-old"]')).toBeVisible();
   await expect(page.locator('[data-home-more]')).toHaveCount(0);
+});
+
+test('large project searches reach unloaded pages and discard earlier cards', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&large=1', { width: 360, height: 640 });
+  const cards = page.locator('[data-ad-card]');
+  await expect(cards).toHaveCount(50);
+  const home = page.locator('[data-home]');
+  await expect.poll(() => home.evaluate((el) => el.scrollHeight > el.clientHeight && el.getBoundingClientRect().width > el.clientWidth)).toBe(true);
+  await expect(page.locator('[data-ad-card="big-2000"]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Next compositions' }).click();
+  await expect(page.locator('[data-ad-card="big-47"]')).toHaveCount(1);
+  await expect(page.locator('[data-ad-card="p-1"]')).toHaveCount(0);
+  await expect(cards).toHaveCount(50);
+  await page.getByRole('button', { name: 'Previous compositions' }).click();
+  await expect(page.locator('[data-ad-card="p-1"]')).toHaveCount(1);
+  const search = page.locator('[data-home] input[type=search]');
+  await search.fill('Library 11');
+  await search.fill('Library 2000');
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText('Library 2000');
+  await cards.click();
+  await page.locator('[data-ad-name]').click();
+  await page.getByLabel('Search compositions').fill('Library');
+  await page.getByRole('button', { name: 'Next matching compositions' }).click();
+  await expect(page.locator('[data-ad-switch="big-9"]')).toBeVisible();
+  await page.getByLabel('Search compositions').fill('Library 1999');
+  await expect(page.locator('[data-ad-switch]')).toHaveCount(1);
+  await expect(page.locator('[data-ad-switch]')).toContainText('Library 1999');
+});
+
+test('large font library only mounts a page and searches beyond it', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&check=missing&large=1', { width: 240, height: 320 });
+  await upload(page, 15);
+  await page.getByRole('button', { name: /Replacement for Brand/ }).click();
+  const rows = page.locator('.face-results [aria-pressed]');
+  await expect(rows).toHaveCount(50);
+  await page.getByRole('button', { name: 'Next fonts' }).click();
+  await expect(page.getByRole('button', { name: 'Sample 45 Regular', exact: true })).toHaveCount(1);
+  await expect(rows).toHaveCount(50);
+  await page.getByRole('searchbox', { name: /Search fonts/ }).fill('Sample 2000');
+  await expect(rows).toHaveCount(1);
+  await rows.click();
+  await page.getByRole('button', { name: 'Use font' }).click();
+  await expect(page.getByRole('button', { name: /Replacement for Brand/ })).toContainText('Sample 2000');
+});
+
+test('More checks the older MP4 before offering another render and follows a queued preview to completion', async ({ page }) => {
+  const renders: string[] = [];
+  page.on('console', (msg) => {
+    if (msg.text().startsWith('mock create render')) renders.push(msg.text());
+  });
+  await open(page, 'state=blitframe&tab=blitframe&ad=1&large=1&previewQueued=1', { width: 1100, height: 700 });
+  await page.getByRole('button', { name: 'Search versions' }).click();
+  await page.getByRole('searchbox', { name: 'Search versions' }).fill('Revision 19');
+  await page.locator('[data-version="19"] [data-version-more]').click();
+  await expect(page.locator('[data-version-render]')).toBeDisabled();
+  await expect(page.getByText('Waiting to render…')).toBeVisible();
+  await expect(page.locator('[data-version-download]')).toBeEnabled();
+  await expect(page.locator('[data-version-render]')).toHaveText('Render again');
+  await expect(page.locator('[data-player-video]')).toHaveJSProperty('autoplay', false);
+  expect(renders).toEqual([]);
+});
+
+test('retry preview fetches the older video without creating a paid render', async ({ page }) => {
+  const renders: string[] = [];
+  page.on('console', (msg) => {
+    if (msg.text().startsWith('mock create render')) renders.push(msg.text());
+  });
+  await open(page, 'state=blitframe&tab=blitframe&ad=1&large=1&previewFails=1');
+  await page.getByRole('button', { name: 'Search versions' }).click();
+  await page.getByRole('searchbox', { name: 'Search versions' }).fill('Revision 19');
+  await page.locator('[data-version="19"] [data-version-select]').click();
+  await expect(page.getByText('Could not load preview.')).toBeVisible();
+  await expect(page.locator('[data-player-render]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Retry preview' }).click();
+  await expect(page.locator('[data-player-video]')).toBeVisible();
+  expect(renders).toEqual([]);
+});
+
+test('large history searches and pages without changing the selected preview', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&ad=1&large=1');
+  const rows = page.locator('[data-version]');
+  await expect(rows).toHaveCount(50);
+  await page.getByRole('button', { name: 'Next versions' }).click();
+  await expect(page.locator('[data-version="70"]')).toBeVisible();
+  await expect(rows).toHaveCount(50);
+  await expect(page.locator('[data-version="120"]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Search versions' }).click();
+  await page.getByRole('searchbox', { name: 'Search versions' }).fill('Revision 19');
+  await expect(rows).toHaveCount(1);
+  await page.locator('[data-version="19"] [data-version-select]').click();
+  await expect(page.locator('[data-player]')).toHaveAttribute('data-player', '19');
+  await expect(page.locator('[data-player-video]')).toBeVisible();
+  await page.getByRole('button', { name: 'Close version search' }).click();
+  await expect(rows).toHaveCount(50);
+  await expect(page.locator('[data-player]')).toHaveAttribute('data-player', '19');
+});
+
+test('large font approvals keep the scope explicit while paging and filtering', async ({ page }) => {
+  const sent = publishedFonts(page);
+  await open(page, 'state=blitframe&tab=blitframe&check=font&large=1', { width: 240, height: 320 });
+  await upload(page, 15);
+  const screen = page.locator('[data-font-prompt]');
+  const rows = screen.getByRole('listitem');
+  await expect(rows).toHaveCount(20);
+  await screen.getByRole('button', { name: 'Next missing fonts' }).click();
+  await expect(rows).toHaveCount(5);
+  const search = screen.getByRole('searchbox');
+  await search.fill('Review 24');
+  await expect(rows).toHaveText(['Review 24']);
+  await expect(screen.getByRole('button', { name: 'Upload fonts' })).toBeDisabled();
+  const consent = screen.getByRole('checkbox', { name: /all 25 fonts/ });
+  await consent.check();
+  await screen.getByRole('button', { name: 'Replace fonts' }).click();
+  await expect(screen.getByRole('button', { name: /Replacement for/ })).toHaveCount(20);
+  await search.fill('Review 24');
+  await screen.getByRole('button', { name: /Replacement for Review 24/ }).click();
+  await screen.getByRole('button', { name: 'Back' }).click();
+  await expect(search).toHaveValue('Review 24');
+  await screen.getByRole('button', { name: 'Back' }).click();
+  await expect(consent).not.toBeChecked();
+  await expect(search).toHaveValue('');
+  expect(sent).toEqual([]);
+});
+
+test('large lists of extra compositions keep selections after a filtered edit', async ({ page }) => {
+  await open(page, 'state=export&many=1');
+  await page.locator('[data-comp-settings="11"]').click();
+  await option(page, 'Extra comps').check();
+  const rows = page.locator('.extra-comps input');
+  await expect(rows).toHaveCount(20);
+  const search = page.getByRole('searchbox', { name: 'Search extra compositions' });
+  await search.fill('v60');
+  await expect(rows).toHaveCount(1);
+  await rows.check();
+  await search.clear();
+  await page.getByRole('button', { name: 'Next extra compositions' }).click();
+  await page.getByRole('button', { name: 'Next extra compositions' }).click();
+  await expect(rows).toHaveCount(19);
+  await expect(rows.last()).toBeChecked();
+});
+
+test('large validator reports search beyond the visible findings', async ({ page }) => {
+  const errors = await open(page, 'state=export&many=1');
+  await page.locator('[data-export-folder]').click();
+  await expect(page.locator('[data-run="done"]')).toBeVisible();
+  await page.locator('[data-validator-toggle]').click();
+  const rows = page.locator('.vrow:not(.head)');
+  await expect(rows).toHaveCount(20);
+  await page.getByRole('button', { name: 'Next findings' }).click();
+  await expect(rows).toHaveCount(10);
+  await page.getByRole('searchbox', { name: 'Search findings' }).fill('Layer 13');
+  await expect(rows).toHaveCount(1);
+  expect(errors).toEqual([]);
+  await expect(rows).toContainText('Layer 13');
+});
+
+test('large export lists keep selections and search across pages', async ({ page }) => {
+  await open(page, 'state=export&many=1');
+  await expect(page.locator('[data-comp]')).toHaveCount(50);
+  await page.getByRole('button', { name: 'Next export compositions' }).click();
+  await expect(page.locator('[data-comp]')).toHaveCount(10);
+  await tick(page, 70).check();
+  const search = page.getByLabel('Search compositions');
+  await search.fill('v60');
+  await expect(page.locator('[data-comp]')).toHaveCount(1);
+  await expect(tick(page, 70)).toBeChecked();
+  await search.clear();
+  await expect(page.locator('[data-comp]')).toHaveCount(50);
+});
+
+test('large local composition picker filters all pages without accidentally sending a hidden selection', async ({ page }) => {
+  await open(page, 'state=blitframe&tab=blitframe&many=1', { width: 360, height: 640 });
+  await page.locator('[data-home-upload]').click();
+  const dialog = page.locator('[data-upload-dialog]');
+  await expect(dialog.locator('[data-upload-comp]')).toHaveCount(50);
+  await dialog.getByRole('button', { name: 'Next local compositions' }).click();
+  await expect(dialog.locator('[data-upload-comp]')).toHaveCount(10);
+  await expect(dialog.locator('[data-upload-send]')).toBeDisabled();
+  const search = dialog.getByRole('searchbox');
+  await search.fill('v60');
+  await expect(dialog.locator('[data-upload-comp]')).toHaveCount(1);
+  await expect(dialog.locator('[data-upload-send]')).toBeDisabled();
+  await search.press('Enter');
+  await dialog.locator('[data-upload-comp="70"]').click();
+  await expect(dialog.locator('[data-upload-send]')).toBeEnabled();
+  await expect(dialog.locator('[data-version-name]')).toHaveValue(/v60$/);
 });

@@ -28,7 +28,9 @@ interface FontsAsk {
   answer: (fonts: ExporterFont[] | null) => void;
 }
 
-export type Link = { kind: 'new'; name: string } | { kind: 'existing'; projectId: string; projectName: string; variation: string };
+export type Link = { versionName?: string } & (
+  { kind: 'new'; name: string } | { kind: 'existing'; projectId: string; projectName: string; variation: string }
+);
 
 const STEP: Record<string, string> = { zipping: 'Packing', uploading: 'Uploading', importing: 'Blitframe is importing it' };
 
@@ -61,14 +63,12 @@ export function useExports(
   const [run, setRun] = useState<Run | null>(null);
   const [notice, setNotice] = useState<SaveNotice | null>(null);
   const [clash, setClash] = useState<string | null>(null);
-  const [fontLicense, setFontLicense] = useState<ReadonlySet<number>>(new Set());
   const [fontsAsk, setFontsAsk] = useState<FontsAsk | null>(null);
   const fontEdits = useRef(new Map<string, ExporterFont>());
   const items = useRef<RunItem[]>([]);
   const sentAnyway = useRef(new Set<number>());
-  const withoutFonts = useRef(new Set<number>());
-  const askedFonts = useRef(new Map<number, FontFile[]>());
-  const allowedFonts = useRef(new Map<number, Set<string>>());
+  const decisions = useRef(new Map<number, Exclude<ResendChoice, string>>());
+  const askedFonts = useRef(new Map<number, { workspace: string; files: FontFile[] }>());
   const abort = useRef<AbortController | null>(null);
   const stop = useRef(false);
   const afterSave = useRef<{ target: Target; list: CompositionInfo[]; quiet: boolean; to: Link | null } | null>(null);
@@ -147,12 +147,8 @@ export function useExports(
   // Once the person chooses Send anyway, later sends of that composition in this run no longer stop at Blitframe's problems.
   // The font licence covers only the fonts the question named for that composition: a font it did not name is asked about again.
   const publish = async (index: number, signal: AbortSignal, choice?: ResendChoice): Promise<void> => {
-    if (choice === 'anyway' || choice === 'withoutFonts') sentAnyway.current.add(index);
-    if (choice === 'withoutFonts') withoutFonts.current.add(index);
-    if (choice === 'withFonts') {
-      allowedFonts.current.set(index, new Set((askedFonts.current.get(index) ?? []).map((f) => f.rel)));
-      setFontLicense((s) => new Set([...s].filter((i) => i !== index)));
-    }
+    if (choice === 'anyway') sentAnyway.current.add(index);
+    if (typeof choice === 'object') decisions.current.set(index, choice);
     const item = items.current[index];
     const link = destination.current ?? linkFor(item.comp);
     const target: PublishTarget =
@@ -173,7 +169,35 @@ export function useExports(
         fix: 'check',
         error: "Blitframe can't render it as it is; the Validator says why. Fix it in After Effects, or send anyway.",
       });
-    const fonts = withoutFonts.current.has(index) ? [] : (checked?.fonts ?? []);
+    const decision = decisions.current.get(index);
+    const available = checked?.fonts ?? [];
+    const missing = [
+      ...available.map((f) => ({ name: f.name, label: f.label, suggestedSlug: f.suggestedSlug, suggestedLabel: f.suggestedLabel, local: true })),
+      ...(checked?.check.missingFonts ?? []).map((f) => ({
+        name: f.name,
+        label: f.family + ' ' + f.style,
+        suggestedSlug: f.suggestedSlug,
+        suggestedLabel: f.suggestedLabel,
+        local: false,
+      })),
+    ];
+    if (missing.length && !decision) {
+      askedFonts.current.set(index, { workspace: workspaceId, files: available });
+      return update(index, { state: 'failed', fix: 'fonts', missing, error: 'Choose how to handle missing fonts.' });
+    }
+    const fonts = decision?.include ? available : [];
+    const asked = askedFonts.current.get(index);
+    const fontLicenseAccepted =
+      fonts.length > 0 &&
+      asked?.workspace === workspaceId &&
+      asked.files.length === fonts.length &&
+      fonts.every((f) =>
+        asked.files.some((a) => a.name === f.name && a.label === f.label && a.rel === f.rel && a.full === f.full && a.size === f.size),
+      );
+    if (decision?.include && !fontLicenseAccepted) {
+      decisions.current.delete(index);
+      return update(index, { state: 'failed', fix: null, error: 'The available fonts changed. Check them again before uploading.' });
+    }
     // The fonts count toward the project's size too, so with fonts the size is asked again.
     if (fonts.length) {
       update(index, { step: 'Checking your plan' });
@@ -182,9 +206,10 @@ export function useExports(
     }
     update(index, { step: 'Packing' });
     try {
-      const allowed = allowedFonts.current.get(index);
       const published: Published = await services.blitframe.publish(item.jsonPath, target, {
-        fontLicenseAccepted: fonts.every((f) => allowed?.has(f.rel)),
+        versionName: link.versionName ?? item.comp.name,
+        replacements: decision?.replacements,
+        fontLicenseAccepted,
         fonts,
         signal,
         onProgress: (p) => update(index, { step: STEP[p.step] ?? item.step, fraction: p.fraction }),
@@ -202,16 +227,7 @@ export function useExports(
       if (destination.current) sentRef.current?.(published, destination.current, item.comp);
     } catch (err) {
       if (isCancel(err)) return update(index, { state: 'cancelled', error: null });
-      if (!(err instanceof Error && err.name === 'FontLicenseRequired')) return update(index, { state: 'failed', error: errorMessage(err) });
-      askedFonts.current.set(index, fonts);
-      const names = fonts.map((f) => f.label);
-      update(index, {
-        state: 'failed',
-        fix: 'fonts',
-        error: names.length
-          ? "Blitframe doesn't have " + names.join(', ') + '. Send ' + (names.length === 1 ? 'it' : 'them') + ' with the composition?'
-          : errorMessage(err),
-      });
+      update(index, { state: 'failed', error: errorMessage(err) });
     }
   };
 
@@ -260,7 +276,6 @@ export function useExports(
     cleanup();
     items.current = [];
     setRun(null);
-    setFontLicense(new Set());
   };
 
   const runExports = async (target: Target, list: CompositionInfo[]): Promise<RunItem[]> => {
@@ -271,9 +286,8 @@ export function useExports(
     stop.current = false;
     fontEdits.current.clear();
     sentAnyway.current.clear();
-    withoutFonts.current.clear();
+    decisions.current.clear();
     askedFonts.current.clear();
-    allowedFonts.current.clear();
     items.current = list.map((comp) => {
       const dest = destinationFor(services, project, comp);
       return {
@@ -488,8 +502,6 @@ export function useExports(
     ) : run && (!quietRun || failed) ? (
       <ExportRun
         run={run}
-        fontLicense={fontLicense}
-        onFontLicense={(i, on) => setFontLicense((s) => new Set(on ? [...s, i] : [...s].filter((x) => x !== i)))}
         onResend={(i, choice) => void resend(i, choice)}
         onCancel={() => void cancel()}
         onDone={finish}

@@ -18,7 +18,7 @@ import type { ConnectionApi, Services } from '../panel/services';
 //
 // state: export (default), empty, save-notice, never-saved, export-failed, blitframe, connecting, connect-error, import, recent, fonts; tab=blitframe|export|import opens that tab; linked=1 links 11 to an ad one version behind; agents=ready|none; plan=Free|Trial
 // ad=1 opens Summer Sale 16x9 in the Blitframe tab, ad=2 Spring launch; ads=none|loading|offline empties, holds or fails the ad list; cut=1 gives it a chat that After Effects closed on; turnMs=<n> makes the agent's turn last longer;
-// importFails=1 makes opening a version in After Effects fail. check=problems|offline|font: Blitframe's check before a send finds a problem, can't be reached, or lacks a font this computer has.
+// importFails=1 makes opening a version in After Effects fail. check=problems|offline|font|missing|mixed|changed simulates checks, including fonts that are local, unavailable, both or changed after approval.
 // many=1: a big project with long names everywhere, to check how screens cope with a lot of data.
 // theme: dark (default) or light. auto: export, import, browse — presses that button once the screen is up.
 
@@ -125,7 +125,7 @@ function version(id: string, projectId: string, number: number, ageDays: number)
     createdAt: new Date(Date.now() - ageDays * 86400000).toISOString(),
     composition: { width: 1920, height: 1080, frameRate: 30, durationSeconds: 15, frameCount: 450 },
     renderable: number !== 11,
-    problems: number === 11 ? ['Font Gotham Bold is missing'] : [],
+    problems: number === 11 ? ['Image background.jpg is missing'] : [],
     warnings: [],
     name: null,
   };
@@ -235,9 +235,10 @@ class MockConnection implements ConnectionApi {
     this.listeners.forEach((fn) => fn(s));
   }
   async connect(options: { chooseWorkspace?: boolean } = {}) {
-    this.set({ status: 'connecting', chooseWorkspace: !!options.chooseWorkspace });
+    const attempt = { status: 'connecting' as const, chooseWorkspace: !!options.chooseWorkspace };
+    this.set(attempt);
     await sleep(900);
-    if (this.current.status === 'connecting') {
+    if (this.current === attempt) {
       this.set({
         status: 'signedIn',
         identity: options.chooseWorkspace ? { ...this.identity, workspaceId: 'w-2', workspaceName: 'Client work' } : this.identity,
@@ -267,6 +268,7 @@ export function createMockServices(params: URLSearchParams): Services {
       : { ...p },
   );
   const store = memoryStore({
+    'fontDefault.w-1': params.has('defaultFont') ? { slug: params.get('defaultFont'), label: 'Previously saved face' } : null,
     tab: params.get('tab') ?? ({ import: 'import', recent: 'import' } as Record<string, string>)[state] ?? 'export',
     dest: {
       'C:/Work/Summer campaign/Summer campaign.aep#11': 'C:/Work/Summer campaign/Summer Sale 16x9/data.json',
@@ -317,13 +319,34 @@ export function createMockServices(params: URLSearchParams): Services {
   });
   const signedIn =
     params.get('signedIn') === '0' ? false : ['blitframe', 'send-fails', 'import', 'recent'].includes(state) || params.get('signedIn') === '1';
+  const library = ['Inter', 'Montserrat', 'IBM Plex Mono'].flatMap((family) =>
+    ['Regular', 'Bold'].map((style) => ({ family, style, slug: (family + '-' + style).toLowerCase().replace(/\s/g, '') })),
+  );
+  const large = params.get('large') === '1';
+  let previewFailure = params.get('previewFails') === '1';
+  if (large) {
+    for (let i = 1; i <= 2000; i++) library.push({ family: 'Sample ' + i, style: 'Regular', slug: 'sample-' + i });
+    for (let i = 1; i <= 2000; i++) projects.push({ ...projects[0], id: 'big-' + i, name: 'Library ' + i, thumbnailUrl: null });
+  }
+  function slicePage<T>(items: T[], cursor?: string | null, limit = 50) {
+    const offset = Number(cursor ?? 0);
+    return { items: items.slice(offset, offset + limit), next: offset + limit < items.length ? String(offset + limit) : null };
+  }
+  let fontChecks = 0;
   let sendFailures = state === 'send-fails' ? 1 : 0;
   const agentMade = new Set<string>();
+  const uploaded = new Map<string, Version>();
   const restoredVersions = new Map<string, Version[]>();
   const baseVersions = (projectId: string): Version[] => {
-    if (!['p-1', 'p-2', 'p-3'].includes(projectId) && !many) return agentMade.has(projectId) ? [version('v-1', projectId, 1, 0)] : [];
-    if (many) return Array.from({ length: 30 }, (_, i) => version('v-' + (30 - i), projectId, 30 - i, i * 2));
-    const made = agentMade.has(projectId) ? [version('v-14', projectId, 14, 0)] : [];
+    if (!['p-1', 'p-2', 'p-3'].includes(projectId) && !many)
+      return agentMade.has(projectId) ? [uploaded.get(projectId) ?? version('v-1', projectId, 1, 0)] : [];
+    if (many) {
+      const latest = uploaded.get(projectId);
+      if (latest?.number === 1) return [latest];
+      const previous = Array.from({ length: 30 }, (_, i) => version('v-' + (30 - i), projectId, 30 - i, i * 2));
+      return latest ? [latest, ...previous] : previous;
+    }
+    const made = agentMade.has(projectId) ? [uploaded.get(projectId) ?? version('v-14', projectId, 14, 0)] : [];
     return [...made, version('v-13', projectId, 13, 0.1), version('v-12', projectId, 12, 1), version('v-11', projectId, 11, 6)];
   };
   const madeRenders: Render[] = [];
@@ -336,6 +359,7 @@ export function createMockServices(params: URLSearchParams): Services {
     createdAt: new Date().toISOString(),
     output: null,
   });
+  const olderRender = renderOf('v-19', params.get('previewQueued') === '1' ? 'queued' : 'succeeded');
   const seededRenders = many
     ? [30, 29, 28, 26, 25, 23].map((n) => renderOf('v-' + n, 'succeeded'))
     : [renderOf('v-13', 'succeeded'), renderOf('v-12', 'succeeded')];
@@ -424,10 +448,14 @@ export function createMockServices(params: URLSearchParams): Services {
     version: '1.0.0',
     development: true,
     host: {
-      compositions: async () => ({
+      projectInfo: async () => ({
         project: many ? MANY_PROJECT : 'Summer campaign.aep',
         projectFolder: 'C:/Work/Summer campaign',
         activeId,
+        itemCount: state === 'empty' ? 0 : comps.length,
+      }),
+      compositions: async () => ({
+        ...(await services.host.projectInfo()),
         items: state === 'empty' ? [] : comps,
       }),
       openComposition: async (id) => {
@@ -516,20 +544,28 @@ export function createMockServices(params: URLSearchParams): Services {
     exporter,
     connection,
     blitframe: {
+      listFonts: async (q, after) =>
+        slicePage(
+          library.filter((f) => f.slug === q || (f.family + ' ' + f.style).toLowerCase().includes(q.toLowerCase())),
+          after,
+        ),
       listProjects: async (query) => {
         await sleep(250);
         if (params.get('ads') === 'loading') await new Promise(() => undefined);
         if (params.get('ads') === 'none') return { items: [], next: null };
         if (params.get('ads') === 'offline') throw new Error('Blitframe could not be reached. Check your connection and try again.');
         const q = (query.q ?? '').toLowerCase();
-        if (query.before)
-          return {
-            items: [
+        const all = many
+          ? [
+              ...projects,
               { id: 'p-old', name: 'Older ad', createdAt: '2026-01-05T10:00:00Z', headVersionId: null, renderable: null, copiedFromVersionId: null },
-            ],
-            next: null,
-          };
-        return { items: projects.filter((p) => !q || p.name.toLowerCase().includes(q)), next: many && !q ? 'more' : null };
+            ]
+          : projects;
+        return slicePage(
+          all.filter((p) => (query.exact ? p.name === query.q : !q || p.name.toLowerCase().includes(q))),
+          query.before,
+          query.limit ?? (many && !large ? projects.length : 50),
+        );
       },
       createProject: async (name) => {
         await sleep(300);
@@ -579,7 +615,7 @@ export function createMockServices(params: URLSearchParams): Services {
       },
       restoreVersion: async (projectId, _variation, versionId, message) => {
         await sleep(300);
-        const list = await services.blitframe.listVersions(projectId, 'main');
+        const list = [...(restoredVersions.get(projectId) ?? []), ...baseVersions(projectId)];
         const restored = {
           ...list.find((v) => v.id === versionId)!,
           id: 'v-r' + versionId,
@@ -600,9 +636,20 @@ export function createMockServices(params: URLSearchParams): Services {
             ]
           : [{ name: 'main', ...base }];
       },
-      listVersions: async (projectId) => {
+      listVersions: async (projectId, _variation, _signal, query) => {
         await sleep(200);
-        return [...(restoredVersions.get(projectId) ?? []), ...baseVersions(projectId)];
+        const q = query?.q?.toLowerCase();
+        const base = baseVersions(projectId);
+        const history =
+          large && base.length
+            ? Array.from({ length: 120 }, (_, i) => ({ ...base[0], id: 'v-' + (120 - i), number: 120 - i, name: 'Revision ' + (120 - i) }))
+            : base;
+        const all = [...(restoredVersions.get(projectId) ?? []), ...history];
+        return slicePage(
+          all.filter((v) => !q || String(v.number) === q || v.name?.toLowerCase().includes(q) || v.message.toLowerCase().includes(q)),
+          query?.before,
+          query?.limit,
+        );
       },
       usage: async () => {
         await sleep(100);
@@ -616,18 +663,65 @@ export function createMockServices(params: URLSearchParams): Services {
           params.get('check') === 'problems'
             ? { renderable: false, problems: ['The frame rate is 240; it must be 1 to 120.'], warnings: [], missingFonts: [] }
             : { renderable: true, problems: [], warnings: [], missingFonts: [] };
-        const fonts =
-          params.get('check') === 'font'
-            ? [
+        const fonts = ['font', 'mixed', 'changed'].includes(params.get('check') ?? '')
+          ? [
+              {
+                name: 'TimesNewRomanPSMT',
+                label: 'Times New Roman Regular',
+                suggestedSlug: 'inter-regular',
+                suggestedLabel: 'Inter Regular',
+                full: 'C:/Windows/Fonts/times.ttf',
+                rel: 'fonts/TimesNewRoman-Regular.ttf',
+                size: 1_200_000,
+              },
+            ]
+          : [];
+        if (params.get('check') === 'changed' && ++fontChecks > 1) fonts[0].size += 100;
+        if (large && fonts.length) {
+          for (let i = 1; i <= 24; i++) {
+            const name = 'Review' + i;
+            fonts.push({ ...fonts[0], name, label: 'Review ' + i, full: 'C:/Windows/Fonts/' + name + '.ttf', rel: 'fonts/' + name + '.ttf' });
+          }
+        }
+        if (many && fonts.length) {
+          fonts.push(
+            {
+              name: 'Gotham-Bold',
+              label: 'Gotham Bold',
+              suggestedSlug: 'montserrat-bold',
+              suggestedLabel: 'Montserrat Bold',
+              full: 'C:/Windows/Fonts/Gotham-Bold.ttf',
+              rel: 'fonts/Gotham-Bold.ttf',
+              size: 123456,
+            },
+            {
+              name: 'Helvetica-Light',
+              label: 'Helvetica Light',
+              suggestedSlug: 'inter-regular',
+              suggestedLabel: 'Inter Regular',
+              full: 'C:/Windows/Fonts/Helvetica-Light.ttf',
+              rel: 'fonts/Helvetica-Light.ttf',
+              size: 78910,
+            },
+          );
+        }
+        if (params.get('check') === 'missing' || params.get('check') === 'mixed')
+          return {
+            check: {
+              ...check,
+              missingFonts: [
                 {
-                  name: 'TimesNewRomanPSMT',
-                  label: 'Times New Roman Regular',
-                  full: 'C:/Windows/Fonts/times.ttf',
-                  rel: 'fonts/TimesNewRoman-Regular.ttf',
-                  size: 1_200_000,
+                  name: 'Brand-Bold',
+                  family: 'Brand',
+                  style: 'Bold',
+                  path: 'fonts/Brand-Bold.ttf',
+                  suggestedSlug: 'montserrat-bold',
+                  suggestedLabel: 'Montserrat Bold',
                 },
-              ]
-            : [];
+              ],
+            },
+            fonts,
+          };
         return { check, fonts };
       },
       uploadFile: async (path) => {
@@ -635,6 +729,14 @@ export function createMockServices(params: URLSearchParams): Services {
         return 'upload-' + path.split('/').pop();
       },
       publish: async (_jsonPath, target, options) => {
+        console.info(
+          'mock publish fonts',
+          JSON.stringify({
+            accepted: options.fontLicenseAccepted,
+            files: options.fonts?.map((f) => f.name),
+            replacements: Object.fromEntries(options.replacements ?? []),
+          }),
+        );
         if (options.fonts?.length && !options.fontLicenseAccepted)
           throw Object.assign(new Error('This package has font files.'), { name: 'FontLicenseRequired' });
         options.onProgress?.({ step: 'zipping', fraction: null });
@@ -657,13 +759,23 @@ export function createMockServices(params: URLSearchParams): Services {
             copiedFromVersionId: null,
           });
         agentMade.add(projectId);
-        return {
-          projectId,
-          version: {
-            ...version('v-new', projectId, target.kind === 'new' ? 1 : 14, 0),
-            warnings: ['Font "Recoleta-Black" is not in the font library; text using it renders with a substitute.'],
-          },
+        const number = target.kind === 'new' ? 1 : many ? 31 : 14;
+        const latest = {
+          ...version('v-' + number, projectId, number, 0),
+          name: options.versionName ?? null,
+          warnings: options.replacements?.size
+            ? Array.from(options.replacements, ([name, slug]) => {
+                const font = name === 'TimesNewRomanPSMT' ? 'Times New Roman Regular' : name.replace(/-/g, ' ');
+                const face = library.find((f) => f.slug === slug);
+                const replacement = face ? face.family + ' ' + face.style : slug;
+                return 'Font "' + font + '" is unavailable. Blitframe will use ' + replacement + ' as a substitute font. Text appearance may differ.';
+              })
+            : options.fonts?.length
+              ? []
+              : ['Font "Recoleta-Black" is unavailable. Blitframe will use DejaVu Sans as a substitute font. Text appearance may differ.'],
         };
+        uploaded.set(projectId, latest);
+        return { projectId, version: latest };
       },
       fetch: async (_versionId, target, options) => {
         options.onProgress?.({ step: 'preparing', fraction: null });
@@ -676,17 +788,30 @@ export function createMockServices(params: URLSearchParams): Services {
         await sleep(300);
         return target;
       },
-      listRenders: async () => {
+      listRenders: async (_project, _signal, versionId, before) => {
         await sleep(150);
-        return Promise.all(
-          [...madeRenders, ...seededRenders].map(async (r) => {
+        if (previewFailure && versionId === 'v-19') {
+          previewFailure = false;
+          throw new Error('Could not load preview.');
+        }
+        if (versionId === 'v-19' && params.get('previewQueued') === '1' && !before) {
+          const items = Array.from({ length: 100 }, (_, i) => ({ ...renderOf(versionId, 'succeeded'), id: 'frame-' + i, format: 'frames' as const }));
+          return { items, next: 'older-video' };
+        }
+        const list = [...madeRenders, ...seededRenders, ...(large && versionId ? [olderRender] : [])].filter(
+          (r) => !versionId || r.versionId === versionId,
+        );
+        const items = await Promise.all(
+          list.map(async (r) => {
             if (r.status !== 'succeeded') return { ...r };
             const n = Number(r.versionId?.slice(2)) || 1;
             return { ...r, output: { mp4Url: await clipOf(n), posterUrl: posterOf(n), expiresAt: new Date(Date.now() + 3600000).toISOString() } };
           }),
         );
+        return { items, next: large && !versionId ? 'older' : null };
       },
       render: async (versionId) => {
+        console.info('mock create render', versionId);
         await sleep(200);
         const r = renderOf(versionId, 'rendering');
         madeRenders.unshift(r);
@@ -695,6 +820,10 @@ export function createMockServices(params: URLSearchParams): Services {
       },
       waitRender: async (renderId) => {
         await sleep(1000);
+        if (renderId === olderRender.id) {
+          olderRender.status = 'succeeded';
+          return { ...olderRender };
+        }
         return { ...(madeRenders.find((r) => r.id === renderId) ?? renderOf('', 'succeeded')) };
       },
       projectUrl: (projectId) => 'http://localhost:5250/blitframe/projects/' + projectId,

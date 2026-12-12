@@ -27,20 +27,18 @@ export function Account({ onNote, update, compact }: { onNote: (note: string | n
   const signedIn = state.status === 'signedIn';
   return (
     <div className="account" ref={root} data-account data-status={state.status}>
+      {state.status === 'connecting' && state.finishing && <Icon name="spinner" className="spin" />}
       {state.status === 'connecting' &&
+        !state.finishing &&
         (compact ? (
-          <button
-            className="chip"
-            title="Finish signing in in the browser page that opened, or click to cancel"
-            onClick={() => connection.cancelConnect()}
-          >
+          <button className="chip" title="Complete sign-in in your browser, or click to cancel" onClick={() => connection.cancelConnect()}>
             <Icon name="spinner" className="spin" />
             <span className="name">Signing in…</span>
             <Icon name="close" />
           </button>
         ) : (
           <>
-            <span className="waiting" title="Finish signing in in the browser page that opened">
+            <span className="waiting" title="Complete sign-in in your browser">
               Signing in…
             </span>
             <button onClick={() => connection.cancelConnect()} title="Cancel signing in">
@@ -129,7 +127,7 @@ export function Account({ onNote, update, compact }: { onNote: (note: string | n
             codeartworks.com <Icon name="external" />
           </button>
           <button role="menuitem" disabled>
-            Blitframe Exporter/Importer
+            Blitframe for After Effects
             <span className="version">
               {services.version}
               {services.development ? ' dev' : ''}

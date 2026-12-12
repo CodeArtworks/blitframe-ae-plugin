@@ -21,7 +21,7 @@ const rememberAgent = (agent: AgentId | null) => {
 const PLAN: Record<AgentId, string> = { claude: 'Claude', codex: 'ChatGPT', gemini: 'Google' };
 
 const STEP_NAMES: Record<string, string> = {
-  get_project: 'Read the ad',
+  get_project: 'Read the composition',
   inspect_layers: 'Read its layers',
   get_version: 'Read a version',
   list_versions: 'Read its versions',
@@ -39,8 +39,8 @@ const STEP_NAMES: Record<string, string> = {
 
 function instructions(ad: AdRef, empty: boolean, inAfterEffects: number | null): string {
   return [
-    'You work on ads in Blitframe through the blitframe MCP tools, as the person signed in to Blitframe for After Effects.',
-    'This chat is about the ad "' +
+    'You work on compositions in Blitframe through the blitframe MCP tools, as the person signed in to Blitframe for After Effects.',
+    'This chat is about the composition "' +
       ad.name +
       '": project ' +
       ad.projectId +
@@ -52,7 +52,7 @@ function instructions(ad: AdRef, empty: boolean, inAfterEffects: number | null):
         : inAfterEffects
           ? ' Version ' + inAfterEffects + ' of it is open in After Effects.'
           : ''),
-    'Change the ad only by making new versions of it in Blitframe, and never touch another project. Render only when the user asks.',
+    'Change the composition only by making new versions of it in Blitframe, and never touch another project. Render only when the user asks.',
     'To change more than text, images or video, never write data.json out in a tool call: download it (get_file_url, then curl), edit the local copy with small edits or a script, upload it (create_upload, then curl PUT to the URL it gives) and pass that upload to edit_project. Read and write it as UTF-8.',
     'After you make a version, say its number: the panel renders it and the user opens it in After Effects from there. Answer in a few short sentences.',
     'When you render, give the user the download link, and a render link if they asked to share it.',
@@ -73,7 +73,7 @@ const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 function attachedText(files: Attached[]): string {
   if (!files.length) return '';
   return (
-    '\n\nAttached files. To put one in the ad, add it with edit_project as files {path, uploadId}, the path with the same extension; ' +
+    '\n\nAttached files. To put one in the composition, add it with edit_project as files {path, uploadId}, the path with the same extension; ' +
     'each upload serves one edit within an hour. You can read each where it is on this computer.\n' +
     files.map((f) => '- ' + nameOf(f.path) + ': ' + (f.upload ? 'uploadId ' + f.upload : 'not uploaded') + ', ' + f.path).join('\n')
   );
@@ -280,7 +280,7 @@ export function ChatView({
             <p>
               {empty
                 ? agent?.name + ' writes the first version in Blitframe from what you describe. Say the format, the length and what it shows.'
-                : agent?.name + ' edits the ad in Blitframe and adds a version to the list. Open it in After Effects when you like it.'}
+                : agent?.name + ' edits the composition in Blitframe and adds a version to the list. Open it in After Effects when you like it.'}
             </p>
           </div>
         )}
@@ -479,7 +479,7 @@ export function ChatView({
             ref={input}
             rows={1}
             autoFocus
-            placeholder={empty ? 'Describe the ad' : 'Ask for a change to ' + ad.name}
+            placeholder={empty ? 'Describe the composition' : 'Ask for a change to ' + ad.name}
             value={draft}
             disabled={disabled}
             onChange={(e) => {
@@ -507,10 +507,10 @@ export function ChatView({
               className="icon"
               disabled={disabled}
               onClick={() => {
-                addFiles(services.chooseFiles('Add files for the agent to use in the ad'));
+                addFiles(services.chooseFiles('Add files for the agent to use in the composition'));
               }}
               aria-label="Add files"
-              title="Add files, such as a logo or a picture, for the agent to use in the ad"
+              title="Add files, such as a logo or a picture, for the agent to use in the composition"
               data-chat-add
             >
               <Icon name="plus" />

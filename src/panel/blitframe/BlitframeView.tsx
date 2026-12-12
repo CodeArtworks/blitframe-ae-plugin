@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { AgentInfo } from '../../core/agent/detect';
 import { ApiError } from '../../core/blitframe/api';
 import type { Published } from '../../core/blitframe/publish';
-import type { Project, Version } from '../../core/blitframe/types';
+import type { Page, Project, Version } from '../../core/blitframe/types';
 import type { CompositionInfo, CompositionList } from '../../shared/bridge';
 import { errorMessage, useConnection, useMenu, usePanelWidth, useStored } from '../hooks';
 import { useImports } from '../import/useImports';
@@ -35,7 +35,7 @@ interface Toast {
   action?: { label: string; run: () => void };
 }
 
-const UNTITLED = 'Untitled ad';
+const UNTITLED = 'Untitled Composition';
 
 // An untitled ad takes its name from the first thing asked of it, so making one never stops to ask for a name.
 const nameFrom = (text: string) => {
@@ -63,7 +63,7 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
   const [savedHeight, setSavedHeight] = useStored('blitframe.listHeight', LIST_HEIGHT);
   const [stored, setStored] = useStored<(AdRef & { workspaceId: string }) | null>('blitframe.openAd', null);
   const [drag, setDrag] = useState<number | null>(null);
-  const [versions, setVersions] = useState<{ key: string; list: Version[] } | null>(null);
+  const [versions, setVersions] = useState<{ key: string; page: Page<Version> } | null>(null);
   const [versionsTick, setVersionsTick] = useState(0);
   const [homeTick, setHomeTick] = useState(0);
   const [agents, setAgents] = useState<AgentInfo[] | null>(null);
@@ -73,7 +73,7 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
   const [fresh, setFresh] = useState<Record<string, { number: number; ad: AdRef }>>({});
   // Uploads in the order After Effects takes them; the first is the one running.
   const [uploads, setUploads] = useState<{ id: number; projectId: string | null; name: string }[]>([]);
-  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState<number | true | false>(false);
   const [creating, setCreating] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [waitingId, setWaitingId] = useState<string | null>(null);
@@ -103,11 +103,13 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
     toastTimer.current = setTimeout(() => setToast(null), more.action ? 8000 : 4000);
   };
 
+  const refreshId = useRef(0);
   const refresh = useCallback(async (): Promise<CompositionList | null> => {
     if (services.exporter.busy) return null;
+    const id = ++refreshId.current;
     try {
       const data = await host.compositions();
-      setProject(data);
+      if (id === refreshId.current) setProject(data);
       return data;
     } catch {
       return null;
@@ -127,13 +129,38 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
   const exportsRef = useRef(exports);
   exportsRef.current = exports;
   const imports = useImports();
+  const polling = useRef(false);
+  const poll = useEffectEvent(async () => {
+    if (imports.busy || services.exporter.busy || polling.current) return;
+    polling.current = true;
+    const id = refreshId.current;
+    try {
+      const info = await host.projectInfo();
+      if (id !== refreshId.current) return;
+      if (
+        !project ||
+        info.documentId !== project.documentId ||
+        info.project !== project.project ||
+        info.projectFolder !== project.projectFolder ||
+        info.itemCount !== project.itemCount
+      ) {
+        await refresh();
+      } else if (info.activeId !== project.activeId) {
+        setProject({ ...project, activeId: info.activeId });
+      }
+    } catch {
+      // AE can be busy with its own modal window. Try on the next poll.
+    } finally {
+      polling.current = false;
+    }
+  });
 
   useEffect(() => {
     if (!visible || !signedIn) return;
     void refresh();
     const onFocus = () => void refresh();
     window.addEventListener('focus', onFocus);
-    const timer = setInterval(() => !imports.busy && void refresh(), 2000);
+    const timer = setInterval(() => void poll(), 2000);
     return () => {
       window.removeEventListener('focus', onFocus);
       clearInterval(timer);
@@ -175,7 +202,8 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
   }
 
   const comps = project?.items ?? [];
-  const linkOf = (c: CompositionInfo) => history.link(project, c.id, workspaceId);
+  const linkById = history.linksFor(project, workspaceId);
+  const linkOf = (c: CompositionInfo) => linkById(c.id);
   const adKey = ad ? adKeyOf(workspaceId, ad) : '';
 
   useEffect(() => {
@@ -184,13 +212,16 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
     const controller = new AbortController();
     blitframe
       .listVersions(projectId, variation, controller.signal)
-      .then((list) => setVersions({ key: adKey, list }))
+      .then((page) => {
+        if (!controller.signal.aborted) setVersions({ key: adKey, page });
+      })
       .catch((err) => !controller.signal.aborted && console.warn('versions: ' + errorMessage(err)));
     return () => controller.abort();
   }, [visible, adKey, versionsTick, blitframe]);
 
-  const shownVersions = adKey && versions?.key === adKey ? versions.list : null;
-  const renders = useRenders(visible && ad ? ad.projectId : null, versionsTick, shownVersions);
+  const firstPage = adKey && versions?.key === adKey ? versions.page : null;
+  const shownVersions = firstPage?.items ?? null;
+  const renders = useRenders(visible && ad ? ad.projectId : null, versionsTick, shownVersions, selected?.id ?? shownVersions?.[0]?.id);
 
   const openAd = (a: AdRef) => {
     setSuggested(null);
@@ -209,7 +240,7 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
     if (deleted.current.has(a.projectId)) return null;
     let v = made?.[made.length - 1] ?? null;
     if (!made) {
-      const newest = (await blitframe.listVersions(a.projectId, a.variation))[0];
+      const newest = (await blitframe.listVersions(a.projectId, a.variation, undefined, { limit: 1 })).items[0];
       if (newest && newest.number > before) v = { id: newest.id, number: newest.number, message: newest.message };
     }
     if (!v) return null;
@@ -251,7 +282,7 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
 
   // Opening another After Effects project, or the panel on one, offers that project's ad when a different one is open. Picking an
   // ad by hand never asks.
-  const projectKey = project ? (project.projectFolder ?? '') + '/' + (project.project ?? '') : null;
+  const projectKey = project ? (project.documentId ?? '') + '/' + (project.projectFolder ?? '') + '/' + (project.project ?? '') : null;
   if (signedIn && projectKey !== null && projectKey !== seenProject) {
     setSeenProject(projectKey);
     const mine = project!.items.flatMap((c) => {
@@ -313,10 +344,10 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
     if (!current || sameAd(current, a)) {
       if (!current) openAd(a);
       setSelected({ id: v.id, play: true });
-      notify('Sent ' + comp.name + ' as version ' + v.number);
+      notify('Sent ' + (v.name || comp.name) + ' as version ' + v.number);
     } else {
       setFresh((f) => ({ ...f, [a.projectId]: { number: v.number, ad: a } }));
-      notify('Sent ' + comp.name + ' as version ' + v.number + ' of ' + name, { action: { label: 'Open', run: () => openAd(a) } });
+      notify('Sent ' + (v.name || comp.name) + ' as version ' + v.number + ' of ' + name, { action: { label: 'Open', run: () => openAd(a) } });
     }
   };
 
@@ -382,7 +413,7 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
       setDeleting({
         ad: a,
         busy: false,
-        error: rendering ? 'A video of this ad is still rendering. Wait for it to finish, then delete.' : errorMessage(err),
+        error: rendering ? 'A video of this composition is still rendering. Wait for it to finish, then delete.' : errorMessage(err),
       });
       return;
     }
@@ -409,12 +440,36 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
     return section(
       <div className="signin" data-signin>
         <Mark large />
-        <h1>Sign in to Blitframe</h1>
-        <p>Make ads in Blitframe with your AI agent, upload compositions from After Effects, and open their versions here.</p>
-        <button className="primary" disabled={connecting} onClick={() => void services.connection.connect()} data-signin-button>
-          {connecting ? 'Signing in…' : 'Sign in'}
-        </button>
-        <p className="faint">Your browser opens to sign in with your Code Artworks account.</p>
+        {connecting && connection.finishing ? (
+          <h1 role="status">Connecting to Blitframe…</h1>
+        ) : connecting ? (
+          <>
+            <h1 role="status">Continue in your browser</h1>
+            <p>If you closed the sign-in tab, restart sign-in to open it again.</p>
+            <button
+              className="primary"
+              onClick={() => {
+                services.connection.cancelConnect();
+                void services.connection.connect({ chooseWorkspace: connection.chooseWorkspace });
+              }}
+              data-signin-retry
+            >
+              Restart sign-in
+            </button>
+            <button className="link" onClick={() => services.connection.cancelConnect()} data-signin-cancel>
+              Cancel
+            </button>
+          </>
+        ) : (
+          <>
+            <h1>Sign in to Blitframe</h1>
+            <p>Create compositions in Blitframe with your AI agent, upload compositions from After Effects, and open their versions here.</p>
+            <button className="primary" onClick={() => void services.connection.connect()} data-signin-button>
+              Sign in
+            </button>
+            <p className="faint">Your browser opens to sign in with your Code Artworks account.</p>
+          </>
+        )}
         <p className="signin-local">Export and Import work on this computer without signing in.</p>
       </div>,
     );
@@ -463,8 +518,9 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
 
   const dialog = uploadOpen && (
     <UploadDialog
+      key={workspaceId + '/' + projectKey}
       comps={comps}
-      activeId={project?.activeId ?? null}
+      activeId={typeof uploadOpen === 'number' ? uploadOpen : (project?.activeId ?? null)}
       linkOf={linkOf}
       openAd={ad}
       onSend={upload}
@@ -552,11 +608,16 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
   return section(
     <>
       {overlay}
-      <div className={'bf-body' + (wide ? '' : ' stack')} style={{ ['--side' as string]: sideWidth + 'px' }} hidden={!!overlay}>
+      <div
+        className={'bf-body' + (wide ? '' : ' stack')}
+        data-agent-setup={(!imports.started && agents && !ready && !suggested) || undefined}
+        style={{ ['--side' as string]: sideWidth + 'px' }}
+        hidden={!!overlay}
+      >
         <div className="bf-head ad-head">
-          <button className="quiet ad-back" onClick={() => setStored(null)} title="All ads" data-back>
+          <button className="quiet ad-back" onClick={() => setStored(null)} title="All Compositions" data-back>
             <Icon name="back" />
-            <span>Ads</span>
+            <span>Compositions</span>
           </button>
           <span className="thumb">{poster && <img src={poster} alt="" />}</span>
           <div className="ad-title">
@@ -564,7 +625,7 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
               <input
                 className="ad-name-input"
                 defaultValue={ad.name}
-                aria-label="Ad name"
+                aria-label="Composition name"
                 autoFocus
                 onFocus={(e) => e.target.select()}
                 onBlur={(e) => void rename(e.target.value)}
@@ -597,7 +658,14 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
               {format}
             </span>
           </div>
-          <button className="icon ad-new" disabled={creating} onClick={() => void createAd()} aria-label="New ad" title="New ad" data-ad-new>
+          <button
+            className="icon ad-new"
+            disabled={creating}
+            onClick={() => void createAd()}
+            aria-label="New Composition"
+            title="New Composition"
+            data-ad-new
+          >
             <Icon name="plus" />
           </button>
           {others.size > 0 && (
@@ -629,7 +697,10 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
         </div>
         <aside className="bf-side" aria-label="Versions" data-side>
           <VersionsPanel
-            versions={shownVersions}
+            key={adKey}
+            projectId={ad.projectId}
+            variation={ad.variation}
+            firstPage={firstPage}
             loading={!shownVersions}
             empty={null}
             hereId={hereId}
@@ -642,16 +713,14 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
             onCancelUpload={uploads[0]?.projectId === ad.projectId && progress ? () => void exports.cancel() : undefined}
             listHeight={wide ? null : listHeight}
             renders={renders}
-            onSelect={(v) => setSelected({ id: v.id, play: true })}
+            onSelect={(v, play = true) => setSelected({ id: v.id, play })}
             onOpen={openVersion}
             onOpenUrl={(url) => services.openUrl(url)}
             onUpload={() => setUploadOpen(true)}
             onRestore={(v) => void restore(v)}
             onCopy={(v) => void duplicate(ad.name + ' v' + v.number, v.id)}
             sendName={hereComp?.name ?? null}
-            onSend={
-              hereComp ? () => upload(hereComp, { kind: 'existing', projectId: ad.projectId, projectName: ad.name, variation: ad.variation }) : null
-            }
+            onSend={hereComp ? () => setUploadOpen(hereComp.id) : null}
           />
         </aside>
         <div
@@ -673,7 +742,13 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
               <button onClick={() => openAd(suggested)} title={'Open ' + suggested.name} data-ad-suggest-open>
                 Open
               </button>
-              <button className="icon" aria-label="Stay on this ad" title="Stay on this ad" onClick={() => setSuggested(null)} data-ad-suggest-stay>
+              <button
+                className="icon"
+                aria-label="Stay on this composition"
+                title="Stay on this composition"
+                onClick={() => setSuggested(null)}
+                data-ad-suggest-stay
+              >
                 <Icon name="close" />
               </button>
             </div>
@@ -695,7 +770,7 @@ export function BlitframeView({ visible, onOpenReport }: { visible: boolean; onO
                 hereId={hereId}
                 hereNumber={hereNumber}
                 replaceName={hereComp?.name ?? null}
-                before={() => blitframe.listVersions(ad.projectId, ad.variation).then((l) => l[0]?.number ?? 0)}
+                before={() => blitframe.listVersions(ad.projectId, ad.variation, undefined, { limit: 1 }).then((page) => page.items[0]?.number ?? 0)}
                 onFirstMessage={(text) => ad.name === UNTITLED && void rename(nameFrom(text), ad)}
                 onOpenVersion={(id, replace) => {
                   const v = shownVersions.find((x) => x.id === id);

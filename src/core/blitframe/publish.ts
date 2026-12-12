@@ -31,6 +31,8 @@ export class FontLicenseRequired extends Error {
 }
 
 export interface FontFile {
+  suggestedSlug?: string | null;
+  suggestedLabel?: string | null;
   name: string;
   label: string;
   full: string;
@@ -65,7 +67,17 @@ export async function checkComposition(
       return [];
     }
     const rel = m.path.replace(/\.[^./]*$/, '') + deps.node.path.extname(found.path).toLowerCase();
-    return [{ name: m.name, label: m.family + ' ' + m.style, full: found.path, rel, size }];
+    return [
+      {
+        suggestedSlug: m.suggestedSlug,
+        suggestedLabel: m.suggestedLabel,
+        name: m.name,
+        label: m.family + ' ' + m.style,
+        full: found.path,
+        rel,
+        size,
+      },
+    ];
   });
   if (!candidates.length) return { check: first, fonts: [] };
   try {
@@ -81,7 +93,14 @@ export async function publish(
   deps: { node: Pick<NodeApis, 'fs' | 'path' | 'os' | 'crypto'>; zip: Pick<ZipModules, 'yazl'>; http: HttpClient; api: BlitframeApi },
   jsonPath: string,
   target: PublishTarget,
-  options: { fontLicenseAccepted: boolean; fonts?: FontFile[]; signal?: AbortSignal; onProgress?: (p: PublishProgress) => void },
+  options: {
+    versionName?: string;
+    replacements?: ReadonlyMap<string, string>;
+    fontLicenseAccepted: boolean;
+    fonts?: FontFile[];
+    signal?: AbortSignal;
+    onProgress?: (p: PublishProgress) => void;
+  },
 ): Promise<Published> {
   const { node, api } = deps;
   const files = [...packageFiles(node, jsonPath, SEND_FOLDERS), ...(options.fonts ?? []).map((f) => ({ full: f.full, rel: f.rel, size: f.size }))];
@@ -91,7 +110,22 @@ export async function publish(
   const folder = node.fs.mkdtempSync(node.path.join(node.os.tmpdir(), 'blitframe-upload-'));
   const zipPath = node.path.join(folder, 'project.zip');
   try {
-    await createZip(node, deps.zip, files, zipPath, [{ rel: 'version.blitframe', text: JSON.stringify({ message: 'Uploaded from After Effects' }) }]);
+    // Annotate only the packaged copy. AE still reads the original font name, family and style on the way back.
+    if (options.replacements?.size) {
+      const data = JSON.parse(await node.fs.promises.readFile(jsonPath, 'utf8'));
+      for (const font of data.fonts?.list ?? []) {
+        const slug = options.replacements.get(font?.fName);
+        if (slug) font.blitframeReplacement = slug;
+      }
+      const packaged = node.path.join(folder, 'data.json');
+      await node.fs.promises.writeFile(packaged, JSON.stringify(data));
+      const source = files.find((f) => f.rel === 'data.json');
+      if (!source) throw new Error('The composition has no data.json.');
+      source.full = packaged;
+    }
+    await createZip(node, deps.zip, files, zipPath, [
+      { rel: 'version.blitframe', text: JSON.stringify({ name: options.versionName, message: 'Uploaded from After Effects' }) },
+    ]);
     if (options.signal?.aborted) throw new HttpCancelled();
 
     const zipSize = node.fs.statSync(zipPath).size;

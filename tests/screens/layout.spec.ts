@@ -25,6 +25,12 @@ const ownFolders = async (page: Page) => {
   await page.locator('[data-project-close]').click();
 };
 
+async function reachFontPrompt(page: Page) {
+  await page.locator('[data-home-upload]').click();
+  await page.locator('[data-upload-send]').click();
+  await page.locator('[data-font-prompt]').waitFor({ timeout: 20_000 });
+}
+
 const SCREENS: Screen[] = [
   { name: 'export-home', state: 'export' },
   { name: 'export-blitframe', state: 'blitframe' },
@@ -154,7 +160,7 @@ const SCREENS: Screen[] = [
     state: 'blitframe&tab=blitframe',
     reach: async (page) => {
       await page.locator('[data-ad-card]').first().waitFor();
-      await page.getByLabel('Search ads').fill('winter');
+      await page.getByLabel('Search').fill('winter');
       await page.locator('[data-home-empty]').waitFor();
     },
   },
@@ -240,6 +246,56 @@ const SCREENS: Screen[] = [
     },
   },
   {
+    name: 'font-permission',
+    state: 'blitframe&tab=blitframe&check=font',
+    reach: async (page) => {
+      await reachFontPrompt(page);
+      await expect(page.locator('[data-font-prompt] .font-check')).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole('button', { name: /Upload fonts?$/ })).toBeDisabled();
+      await expect(page.getByRole('button', { name: /Replace fonts?$/ })).toBeInViewport({ ratio: 1 });
+    },
+  },
+  {
+    name: 'font-review',
+    state: 'blitframe&tab=blitframe&check=font&large=1',
+    normalOnly: true,
+    reach: async (page) => {
+      await reachFontPrompt(page);
+      await expect(page.getByRole('searchbox', { name: 'Search missing fonts' })).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole('listitem').first()).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole('button', { name: 'Upload fonts' })).toBeInViewport({ ratio: 1 });
+    },
+  },
+  {
+    name: 'font-replacement',
+    state: 'blitframe&tab=blitframe&check=font',
+    reach: async (page) => {
+      await reachFontPrompt(page);
+      await page.getByRole('button', { name: /Replace fonts?$/ }).click();
+      await expect(page.getByRole('button', { name: /Use replacements?$/ })).toBeInViewport({ ratio: 1 });
+    },
+  },
+  {
+    name: 'font-library',
+    state: 'blitframe&tab=blitframe&check=missing&large=1',
+    reach: async (page) => {
+      await reachFontPrompt(page);
+      await page.getByRole('button', { name: /Replacement for Brand/ }).click();
+      await page.getByRole('button', { name: 'Inter Regular' }).waitFor();
+      await expect(page.getByRole('button', { name: 'Use font' })).toBeInViewport({ ratio: 1 });
+    },
+  },
+  {
+    name: 'font-substitution',
+    state: 'blitframe&tab=blitframe&check=font',
+    reach: async (page) => {
+      await reachFontPrompt(page);
+      await page.getByRole('button', { name: /Replace fonts?$/ }).click();
+      await page.getByRole('button', { name: /Use replacements?$/ }).click();
+      await expect(page.locator('.font-warning')).toContainText('substitute font');
+    },
+  },
+  {
     name: 'send-failed',
     state: 'send-fails&tab=blitframe',
     reach: async (page) => {
@@ -277,6 +333,7 @@ const SCREENS: Screen[] = [
 ];
 
 const SIZES = [
+  { name: 'minimum', width: 240, height: 320 },
   { name: 'narrow-short', width: 240, height: 420 },
   { name: 'narrow', width: 280, height: 700 },
   { name: 'docked', width: 360, height: 640 },
